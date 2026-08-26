@@ -1,0 +1,78 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TnG-Air Smart",
+        "description": "Zadejte přihlašovací údaje k portálu tngsmart.cz.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Neplatné jméno nebo heslo.",
+      "cannot_connect": "Nepodařilo se připojit k tngsmart.cz."
+    },
+    "abort": {
+      "already_configured": "Tento účet už je nakonfigurován."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "air_temperature": {
+        "name": "Venkovní teplota"
+      },
+      "room_temperature": {
+        "name": "Teplota v místnosti"
+      },
+      "heating_water_temperature": {
+        "name": "Teplota topné vody"
+      },
+      "boiler_temperature": {
+        "name": "Teplota bojleru"
+      },
+      "accumulation_temperature": {
+        "name": "Teplota akumulace"
+      }
+    },
+    "binary_sensor": {
+      "heating_on": {
+        "name": "Topení"
+      },
+      "boiler_on": {
+        "name": "Ohřev bojleru"
+      },
+      "mode_equitherm": {
+        "name": "Ekvitermní režim"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Termostat"
+      }
+    },
+    "switch": {
+      "heating": {
+        "name": "Vytápění domu"
+      },
+      "boiler": {
+        "name": "Ohřev bojleru"
+      },
+      "pool": {
+        "name": "Ohřev bazénu"
+      }
+    },
+    "number": {
+      "heating_water_temp": {
+        "name": "Teplota topné vody"
+      },
+      "boiler_temp": {
+        "name": "Teplota bojleru"
+      },
+      "pool_temp": {
+        "name": "Teplota bazénu"
+      }
+    }
+  }
+}

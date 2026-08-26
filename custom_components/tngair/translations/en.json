@@ -1,0 +1,78 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TnG-Air Smart",
+        "description": "Enter your tngsmart.cz portal credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid username or password.",
+      "cannot_connect": "Could not connect to tngsmart.cz."
+    },
+    "abort": {
+      "already_configured": "This account is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "air_temperature": {
+        "name": "Outside temperature"
+      },
+      "room_temperature": {
+        "name": "Room temperature"
+      },
+      "heating_water_temperature": {
+        "name": "Heating water temperature"
+      },
+      "boiler_temperature": {
+        "name": "Boiler temperature"
+      },
+      "accumulation_temperature": {
+        "name": "Accumulation temperature"
+      }
+    },
+    "binary_sensor": {
+      "heating_on": {
+        "name": "Heating"
+      },
+      "boiler_on": {
+        "name": "Boiler heating"
+      },
+      "mode_equitherm": {
+        "name": "Equitherm mode"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Thermostat"
+      }
+    },
+    "switch": {
+      "heating": {
+        "name": "House heating"
+      },
+      "boiler": {
+        "name": "Boiler heating"
+      },
+      "pool": {
+        "name": "Pool heating"
+      }
+    },
+    "number": {
+      "heating_water_temp": {
+        "name": "Heating water temperature"
+      },
+      "boiler_temp": {
+        "name": "Boiler temperature"
+      },
+      "pool_temp": {
+        "name": "Pool temperature"
+      }
+    }
+  }
+}
