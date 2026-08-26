@@ -1,0 +1,168 @@
+# TnG-Air — Home Assistant integrace
+
+Neoficiální integrace tepelných čerpadel **TnG-Air** (např. HE 1000si) přes cloudový
+portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provozu portálu.
+
+> Interoperabilita s vlastním zařízením je v EU legální (směrnice 2009/24/ES, čl. 6).
+> Nepublikuj přihlašovací údaje ani session cookies.
+
+## Stav
+
+| Funkce | Stav |
+|---|---|
+| Přihlášení (ASP.NET Web Forms) | ✅ |
+| Čtení živých hodnot (teploty, stavy) | ✅ |
+| Časové řady z `/api/HeatPumpData` | ✅ (klient hotov, entita zatím ne) |
+| **Ovládání cílové teploty** (climate entita) | ✅ |
+| **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
+
+## Entity (na každé čerpadlo)
+
+**Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C), zobrazení
+aktuální pokojové teploty a stavu topení (HEATING/IDLE).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru,
+teplota akumulace.
+**Binary sensor:** topení, ohřev bojleru, ekvitermní režim.
+**Switch:** vytápění domu, ohřev bojleru, ohřev bazénu (on/off).
+**Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu.
+
+## Instalace
+
+Přes HACS jako custom repository, nebo zkopíruj `custom_components/tngair/` do
+konfigurace HA. Pak *Nastavení → Zařízení a služby → Přidat integraci → TnG-Air*
+a zadej údaje k tngsmart.cz.
+
+## Vývoj / průzkum
+
+Bez instalace čehokoli — jen `python3` ze systému:
+
+```bash
+python3 tools/test_offline.py                              # offline test parserů (bez sítě)
+TNG_USER=… TNG_PASS=… python3 tools/probe_stdlib.py        # živý dotaz + capture stránek
+```
+
+`test_offline.py` používá klienta z `custom_components/tngair/api/`, který uvnitř
+Home Assistantu běží na `aiohttp` (HA ho má vestavěný). `probe_stdlib.py` je psaný
+čistě na standardní knihovně, takže na testování mimo HA nic instalovat nemusíš.
+Samotná integrace **nemá žádné externí závislosti** (`requirements: []`).
+
+## Zjištěný protokol
+
+Portál je **ASP.NET Web Forms** (IIS, `__VIEWSTATE` postbacky). Data ale tečou čistě:
+
+### Přihlášení
+`POST /Pages/Login` s poli `ctl00$MainContent$UserName`, `…$Password`, `…$ctl01`
+plus hidden `__VIEWSTATE*`. Úspěch = redirect pryč z login stránky, session cookie.
+
+### Živý snímek (primární čtení)
+Stránka `GET /Pages/Account/CrossRoad` má v inline `<script>` literál
+`var HpAndThermostatData = [ … ];` s kompletním stavem:
+
+| Pole | Význam |
+|---|---|
+| `HeatPumpHash` | identifikátor pro `/api/*` |
+| `HeatPumpDescription` | model, např. `HE 1000si` |
+| `AirTemperature` / `RoomTemperature` | venkovní / pokojová (°C) |
+| `CurrentHeatingWaterTemp` | teplota topné vody |
+| `CurrentBoilerTemp` / `BoilerOn` | bojler |
+| `CurrentAccumulationTemp` | akumulace |
+| `HeatingOn` / `ModeEquit` | topí / ekvitermní režim |
+| `P20,P10,P0,M10,M20` | body ekvitermní křivky |
+| `LastReceivedData` | `/Date(ms)/` — čas posledních dat |
+
+### Časové řady
+```
+GET /api/HeatPumpData/{hash}-{fromMs}-{toMs}-{0|1}
+GET /api/HeatPumpData/{hash}-{fromMs}-{toMs}-{fromMs2}-{toMs2}-{0|1}
+```
+`fromMs/toMs` = epoch ms **mínus** timezone offset. Poslední segment `0`=první
+načtení, `1`=dokreslení. Odpověď `{"First":[…dnes…],"Second":[…včera…]}`, vzorky
+po minutě. **Hodnoty jsou desetiny °C** (`139` → `13,9`).
+
+| Klíč | Význam |
+|---|---|
+| `t` | venkovní vzduch |
+| `tw` | výstupní voda |
+| `tb` | bojler |
+| `tt` | pokojová (termostat) |
+
+```
+GET /api/HeatPumpTimeZoneOffset/{hash}   → offset v minutách
+```
+
+### Nastavení termostatu (čtení)
+`GET /Pages/Account/MyThermostat?ThermostatId={id}` má inline literál
+`thermostat = { … };`:
+
+| Cesta | Význam |
+|---|---|
+| `Data.Temperature` | aktuální pokojová teplota |
+| `Settings.DayTemperature.FloatValue` | denní setpoint (°C) |
+| `Settings.NightTemperature.FloatValue` | noční setpoint (°C) |
+| `Settings.DayNightEnabled` | zapnutý denní/noční rozvrh |
+| `Settings.DayNightSettings.Settings[0..6].Hours[24]` | týdenní rozvrh (po–ne, 24 h) |
+| `LastSettingsNotConfirmed` | čerpadlo změnu ještě nepotvrdilo |
+| `Mac` | MAC termostatu (= zařízení na LAN) |
+
+Identitu účtu pro zápis (`UserId`, `UserName`, `UserIdHash`) portál renderuje do
+každé přihlášené stránky jako JS proměnné.
+
+### Nastavení termostatu (zápis)
+```
+POST /api/HeatPumpInsertThermostatSettings/{UserId}-{ThermostatId}-{UserName}-{UserIdHash}
+Content-Type: application/json
+```
+Tělo — **read-modify-write**, posílá se kompletní stav (změna teploty nesmí
+smazat rozvrh):
+```json
+{
+  "DayTemperature": 23,
+  "NightTemperature": 23,
+  "DayNightMode": false,
+  "Monday":  [false,…,true,…,false],   // 24 hodnot
+  "Tuesday": [ … ], "…": [ … ], "Sunday": [ … ]
+}
+```
+Odpověď `204 No Content`. Čerpadlo změnu potvrdí asynchronně
+(`LastSettingsNotConfirmed` → `false`).
+
+Mimo režim rozvrhu (`DayNightMode:false`) portál řídí jediný setpoint, proto se
+cílová teplota zapisuje do `DayTemperature` i `NightTemperature` zároveň — přesně
+jako to dělá webové UI.
+
+### Konfigurace čerpadla — topení / bojler / bazén (zápis)
+```
+POST /api/HeatPumpInsertBasicSettings_v3/{UserId}-{HeatPumpHash}-{Mac}-{UserName}-{UserIdHash}
+Content-Type: application/json   →   204 No Content
+```
+**Přepisuje celou konfiguraci naráz.** Proto výhradně read-modify-write —
+přečti kompletní stav, změň jedno pole, zbytek pošli beze změny. Tělo:
+```json
+{
+  "HeatSet": {"Heat": true, "HeatingMode": 0, "EquitCurve": 6, "Boost": false,
+              "EmergencyMode": false,
+              "ExtendedHeatSet": {"Regulation": 3, "LeadingThermostat": 1}},
+  "HeatTemp_Const": 37,
+  "HeatTempEqCustom_P20": 26, "…_P10": 31, "…_P0": 34, "…_M10": 37, "…_M20": 39,
+  "BoilerSet": {"Boiler": true, "Boost": false, "Sensor": true},
+  "BoilerTemp": 51,
+  "PoolSet": {"Pool": false, "Boost": false},
+  "PoolTemp": 37,
+  "AccSecure": true
+}
+```
+`Mac` (`FCC23D3E9264`) je v datech termostatu (`thermostat.Mac`).
+`HeatingMode: 0` = konstantní teplota topné vody (`HeatTemp_Const`); ekvitermní
+režim používá `HeatTempEqCustom_*`.
+
+Čtení konfigurace: stránka `GET /Pages/Account/MyInstallations?HeatPumpHash={hash}`
+má inline `HeatPump = { … };` s celým modelem (`Settings.HeatSet`, `HeatTemp_Const`,
+`HeatTempCustom_*`, `EquitCurve`, `BoilerSet`, `PoolSet`, `AccumulationSecure`…).
+Mapování read-model → `_v3` tělo je ověřené **bajt na bajt** proti zachycenému
+POSTu (`test_offline.py`).
+
+### Co zbývá (volitelné)
+- Historické grafy z `/api/HeatPumpData` a `/api/HeatPumpThermostatData` jako entity.
+- Rozšířená pole (ekvitermní křivka po bodech, boost, nouzový režim, senzor/regulace)
+  jako další `number`/`select`/`switch` — klient i model už je umí zapsat, chybí jen
+  entity.
