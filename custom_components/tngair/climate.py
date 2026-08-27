@@ -17,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
-from .api import ThermostatSettings, TngAirError
+from .api import ThermostatSettings, TngAirError, TngAirPendingError
 from .const import MANUFACTURER
 from .entity import TngAirEntity
 
@@ -131,6 +131,11 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
 
         try:
             await self.coordinator.client.async_set_thermostat(thermostat, **overrides)
+        except TngAirPendingError as err:
+            raise HomeAssistantError(
+                "Předchozí změna ještě nebyla potvrzena tepelným čerpadlem. "
+                "Vyčkejte na potvrzení."
+            ) from err
         except TngAirError as err:
             raise HomeAssistantError(f"could not set temperature: {err}") from err
 

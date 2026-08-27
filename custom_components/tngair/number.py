@@ -18,7 +18,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
-from .api import BasicSettings, TngAirError
+from .api import BasicSettings, TngAirError, TngAirPendingError
 from .entity import TngAirEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -123,6 +123,11 @@ class TngAirNumber(TngAirEntity, NumberEntity):
             await self.coordinator.client.async_set_basic_settings(
                 settings, **{self.entity_description.write_key: int(value)}
             )
+        except TngAirPendingError as err:
+            raise HomeAssistantError(
+                "Předchozí změna ještě nebyla potvrzena tepelným čerpadlem. "
+                "Vyčkejte na potvrzení."
+            ) from err
         except TngAirError as err:
             raise HomeAssistantError(f"could not write setpoint: {err}") from err
         await self.coordinator.async_request_refresh()

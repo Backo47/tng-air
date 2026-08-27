@@ -15,3 +15,10 @@ class TngAirAuthError(TngAirError):
 
 class TngAirParseError(TngAirError):
     """The portal answered, but not with anything we recognise."""
+
+
+class TngAirPendingError(TngAirError):
+    """A previous change is still awaiting confirmation by the heat pump.
+
+    Mirrors the web UI, which blocks further changes until the pump confirms.
+    """

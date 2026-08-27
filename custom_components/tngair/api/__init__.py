@@ -6,6 +6,7 @@ from .exceptions import (
     TngAirConnectionError,
     TngAirError,
     TngAirParseError,
+    TngAirPendingError,
 )
 from .models import (
     DEFAULT_BASE_URL,
@@ -30,4 +31,5 @@ __all__ = [
     "TngAirConnectionError",
     "TngAirError",
     "TngAirParseError",
+    "TngAirPendingError",
 ]

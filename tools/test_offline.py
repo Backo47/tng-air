@@ -178,6 +178,13 @@ def main() -> None:
     produced = bs2.to_write_body(heating_on=True, heating_temp_const=37)
     check("reproduces captured POST", produced, captured)
 
+    print("\npending (blokace zápisu dokud čerpadlo nepotvrdí):")
+    pend_model = dict(read_model)
+    pend_model["LastSettingsNotConfirmed"] = True
+    bs_pend = BasicSettings.from_read_model(pend_model)
+    check("read pending flag", bs_pend.pending, True)
+    check("non-pending stays false", bs2.pending, False)
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")

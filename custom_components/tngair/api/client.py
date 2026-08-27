@@ -21,7 +21,12 @@ from typing import Any
 import aiohttp
 
 from .aspnet import AspNetSession
-from .exceptions import TngAirAuthError, TngAirConnectionError, TngAirParseError
+from .exceptions import (
+    TngAirAuthError,
+    TngAirConnectionError,
+    TngAirParseError,
+    TngAirPendingError,
+)
 from .models import (
     CROSSROAD_PATH,
     DEFAULT_BASE_URL,
@@ -205,13 +210,22 @@ class TngAirClient:
         day_temperature: float | None = None,
         night_temperature: float | None = None,
         day_night_enabled: bool | None = None,
+        force: bool = False,
     ) -> None:
         """Write thermostat settings via read-modify-write.
 
         Pass `settings` from :meth:`async_get_thermostat` so the weekly schedule
         and untouched fields are preserved.  Returns once the portal accepts the
         change (HTTP 204); the heat pump confirms it asynchronously.
+
+        Raises :class:`TngAirPendingError` when a previous change is still
+        awaiting confirmation, mirroring the web UI which blocks until the pump
+        confirms.  Pass ``force=True`` to bypass the guard.
         """
+        if settings.settings_pending and not force:
+            raise TngAirPendingError(
+                "thermostat change still awaiting confirmation by the heat pump"
+            )
         if self._identity is None:
             # Identity is embedded in authed pages; fetch one to capture it.
             await self.async_get_snapshots()
@@ -260,7 +274,15 @@ class TngAirClient:
         current value; `overrides` are the surgical changes (e.g.
         ``heating_on=True, heating_temp_const=37``).  Returns on HTTP 204; the
         pump confirms asynchronously.
+
+        Raises :class:`TngAirPendingError` when a previous change is still
+        awaiting confirmation.  Pass ``force=True`` to bypass the guard.
         """
+        force = overrides.pop("force", False)
+        if settings.pending and not force:
+            raise TngAirPendingError(
+                "heat pump change still awaiting confirmation"
+            )
         if self._identity is None:
             await self.async_get_snapshots()
         if self._identity is None:

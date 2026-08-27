@@ -45,6 +45,9 @@
       },
       "mode_equitherm": {
         "name": "Ekvitermní režim"
+      },
+      "settings_pending": {
+        "name": "Čeká na potvrzení"
       }
     },
     "climate": {

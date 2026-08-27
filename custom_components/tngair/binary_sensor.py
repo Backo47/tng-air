@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -53,11 +54,16 @@ async def async_setup_entry(
 ) -> None:
     """Set up TnG-Air binary sensors for every heat pump on the account."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[BinarySensorEntity] = [
         TngAirBinarySensor(coordinator, hp_hash, description)
         for hp_hash in coordinator.data.snapshots
         for description in BINARY_SENSORS
+    ]
+    entities.extend(
+        TngAirPendingBinarySensor(coordinator, hp_hash)
+        for hp_hash in coordinator.data.snapshots
     )
+    async_add_entities(entities)
 
 
 class TngAirBinarySensor(TngAirEntity, BinarySensorEntity):
@@ -76,3 +82,33 @@ class TngAirBinarySensor(TngAirEntity, BinarySensorEntity):
         """Return the current boolean state from the snapshot."""
         snap = self.snapshot
         return self.entity_description.value_fn(snap) if snap else None
+
+
+class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):
+    """On while a change is awaiting confirmation by the heat pump.
+
+    Combines the basic-config and thermostat pending flags so automations can
+    wait for the pump to confirm before issuing the next change -- the same
+    lock the web UI enforces.
+    """
+
+    _attr_translation_key = "settings_pending"
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the pending sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_settings_pending"
+
+    @property
+    def is_on(self) -> bool:
+        """True while any pending change is unconfirmed."""
+        data = self.coordinator.data
+        basic = data.basic_settings.get(self._hp_hash)
+        if basic is not None and basic.pending:
+            return True
+        snap = self.snapshot
+        thermostat_id = snap.raw.get("ThermostatId") if snap else None
+        thermostat = data.thermostats.get(thermostat_id) if thermostat_id else None
+        return bool(thermostat and thermostat.settings_pending)

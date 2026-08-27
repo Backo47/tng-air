@@ -45,6 +45,9 @@
       },
       "mode_equitherm": {
         "name": "Equitherm mode"
+      },
+      "settings_pending": {
+        "name": "Awaiting confirmation"
       }
     },
     "climate": {

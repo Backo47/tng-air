@@ -25,6 +25,8 @@ teplota akumulace.
 **Binary sensor:** topení, ohřev bojleru, ekvitermní režim.
 **Switch:** vytápění domu, ohřev bojleru, ohřev bazénu (on/off).
 **Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu.
+**Binary sensor (diagnostika):** „Čeká na potvrzení" — svítí, dokud čerpadlo
+nepotvrdí poslední změnu.
 
 ## Instalace
 
@@ -125,6 +127,15 @@ smazat rozvrh):
 ```
 Odpověď `204 No Content`. Čerpadlo změnu potvrdí asynchronně
 (`LastSettingsNotConfirmed` → `false`).
+
+### Čekání na potvrzení čerpadlem
+Read-model (termostat i `MyInstallations`) nese `LastSettingsNotConfirmed`
+(a `AdvancedSettingsNotConfirmed`). Dokud je `true`, webové UI blokuje další
+změnu. Integrace se chová stejně: klient vyhodí `TngAirPendingError` a entita
+(`switch`/`number`/`climate`) odmítne zápis s hláškou *„Předchozí změna ještě
+nebyla potvrzena…"*. Stav je vidět na binary senzoru **Čeká na potvrzení**.
+Po potvrzení čerpadlem (asynchronně, obvykle minuty) příznak spadne na `false`
+a zápis je zase možný. Programově lze blokaci obejít `force=True`.
 
 Mimo režim rozvrhu (`DayNightMode:false`) portál řídí jediný setpoint, proto se
 cílová teplota zapisuje do `DayTemperature` i `NightTemperature` zároveň — přesně

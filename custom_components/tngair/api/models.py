@@ -255,6 +255,7 @@ class BasicSettings:
     heat_pump_hash: str
     mac: str
     body: dict[str, Any] = field(default_factory=dict)
+    pending: bool = False
 
     # --- typed views over the body (read-only convenience) ---
 
@@ -287,9 +288,16 @@ class BasicSettings:
         return self.body.get("PoolTemp")
 
     @classmethod
-    def from_body(cls, heat_pump_hash: str, mac: str, body: dict[str, Any]) -> "BasicSettings":
+    def from_body(
+        cls,
+        heat_pump_hash: str,
+        mac: str,
+        body: dict[str, Any],
+        *,
+        pending: bool = False,
+    ) -> "BasicSettings":
         """Wrap a full config body (e.g. read back from MyInstallations)."""
-        return cls(heat_pump_hash=heat_pump_hash, mac=mac, body=dict(body))
+        return cls(heat_pump_hash=heat_pump_hash, mac=mac, body=dict(body), pending=pending)
 
     @classmethod
     def from_read_model(cls, heatpump: dict[str, Any]) -> "BasicSettings":
@@ -339,10 +347,15 @@ class BasicSettings:
             "PoolTemp": _fv(settings.get("PoolTemp")),
             "AccSecure": settings.get("AccumulationSecure"),
         }
+        pending = bool(
+            heatpump.get("LastSettingsNotConfirmed")
+            or heatpump.get("AdvancedSettingsNotConfirmed")
+        )
         return cls(
             heat_pump_hash=heatpump.get("HeatPumpHash"),
             mac=heatpump.get("MacAddress"),
             body=body,
+            pending=pending,
         )
 
     def to_write_body(
