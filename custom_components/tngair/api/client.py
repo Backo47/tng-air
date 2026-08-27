@@ -14,6 +14,7 @@ plain JSON over the authenticated session cookie.  All pure parsing lives in
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -171,7 +172,7 @@ class TngAirClient:
                     raise TngAirAuthError(f"{path} returned {response.status}")
                 response.raise_for_status()
                 text = await response.text()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TngAirConnectionError(f"GET {url} failed: {err}") from err
 
         if f'name="{FIELD_PASSWORD}"' in text:
@@ -318,7 +319,7 @@ class TngAirClient:
                 if response.status == 204 or not response.content_length:
                     return None
                 text = await response.text()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TngAirConnectionError(f"POST {url} failed: {err}") from err
         try:
             return json.loads(text) if text else None

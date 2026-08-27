@@ -81,6 +81,10 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         except TngAirError as err:
             raise UpdateFailed(str(err)) from err
 
+        return await self._collect(snapshots)
+
+    async def _collect(self, snapshots: dict[str, HeatPumpSnapshot]) -> TngAirData:
+        """Assemble the full dataset; sub-fetch failures degrade gracefully."""
         # Thermostat settings are per-pump and optional; a failure here should
         # not take down the (already fetched) sensor data.
         thermostats: dict[int, ThermostatSettings] = {}

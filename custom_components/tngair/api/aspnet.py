@@ -9,6 +9,7 @@ involved are ASP.NET-generated and stable in shape.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -88,7 +89,7 @@ class AspNetSession:
                 response.raise_for_status()
                 html = await response.text()
                 final_url = str(response.url)
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TngAirConnectionError(f"GET {url} failed: {err}") from err
         if self._on_page:
             self._on_page(final_url, html)
@@ -125,7 +126,7 @@ class AspNetSession:
                 response.raise_for_status()
                 html = await response.text()
                 final_url = str(response.url)
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TngAirConnectionError(f"POST {form.action} failed: {err}") from err
         if self._on_page:
             self._on_page(final_url, html)
