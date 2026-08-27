@@ -5,7 +5,12 @@ DOMAIN = "tngair"
 CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
 
-# Heat pumps are slow; the portal samples once a minute. Poll gently.
-DEFAULT_SCAN_INTERVAL = 300  # seconds
+CONF_SCAN_INTERVAL = "scan_interval"
+
+# The portal samples once a minute; poll a bit slower than that by default.
+# Configurable per config entry via the options flow.
+DEFAULT_SCAN_INTERVAL = 120  # seconds
+MIN_SCAN_INTERVAL = 30
+MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
