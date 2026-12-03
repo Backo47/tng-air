@@ -15,18 +15,30 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | Časové řady z `/api/HeatPumpData` | ✅ (klient hotov, entita zatím ne) |
 | **Ovládání cílové teploty** (climate entita) | ✅ |
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
+| **Ekvitermní režim a uživatelská křivka** | ✅ |
+| **Režim Dovolená + vlastní Lovelace karta** | ✅ |
 
 ## Entity (na každé čerpadlo)
 
-**Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C), zobrazení
-aktuální pokojové teploty a stavu topení (HEATING/IDLE).
-**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru,
-teplota akumulace.
-**Binary sensor:** topení, ohřev bojleru, ekvitermní režim.
-**Switch:** vytápění domu, ohřev bojleru, ohřev bazénu (on/off).
-**Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu.
-**Binary sensor (diagnostika):** „Čeká na potvrzení" — svítí, dokud čerpadlo
-nepotvrdí poslední změnu.
+**Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C, respektuje denní/noční rozvrh), zapnutí/vypnutí topení (`HEAT` / `OFF`) a předvolby (`Standard`, `Dovolená`, `Boost`, `Rozvrh`).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky a čas posledních dat (diagnostika).
+**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika).
+**Select:** režim vytápění (`Konstantní teplota` / `Ekviterm`), ekvitermní křivka (`Křivka 1`–`5` / `Vlastní`).
+**Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené.
+**Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu, noční teplota, teplota pro dovolenou a 5 bodů uživatelské ekvitermní křivky (`+20`, `+10`, `0`, `-10`, `-20 °C`).
+
+## Vlastní Lovelace karta (UI)
+
+Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (bez nutnosti ruční instalace do HACS frontendu). Po přidání na dashboard (v editoru karet pod **TnG-Air Tepelné čerpadlo**, případně přes YAML `type: custom:tngair-heatpump-card`) získáš:
+- Živé SVG schéma toku tepla (venkovní jednotka, 3cestný ventil, akumulace, dům a bojler)
+- Ovládání termostatu, režimu **Dovolená** (uloží původní teploty i stav bojleru a po vypnutí je obnoví), boostů a ohřevu bojleru
+- **Interaktivní editor ekvitermní křivky** s tažením bodů a hromadným uložením v jednom požadavku
+- 24h graf průběhu teplot s přepínáním jednotlivých křivek
+
+## Služby
+
+- `tngair.set_equitherm_curve` — nastaví všechny body ekvitermní křivky (`p20`, `p10`, `p0`, `m10`, `m20`), volitelně i `heating_mode` a `equit_curve`, v jediném read-modify-write požadavku.
+- `tngair.update_settings` — hromadně změní více parametrů čerpadla najednou bez rizika `TngAirPendingError` mezi jednotlivými změnami.
 
 ## Instalace
 
@@ -173,7 +185,5 @@ Mapování read-model → `_v3` tělo je ověřené **bajt na bajt** proti zachy
 POSTu (`test_offline.py`).
 
 ### Co zbývá (volitelné)
-- Historické grafy z `/api/HeatPumpData` a `/api/HeatPumpThermostatData` jako entity.
-- Rozšířená pole (ekvitermní křivka po bodech, boost, nouzový režim, senzor/regulace)
-  jako další `number`/`select`/`switch` — klient i model už je umí zapsat, chybí jen
-  entity.
+- Historické grafy z `/api/HeatPumpData` a `/api/HeatPumpThermostatData` jako entity (karta zatím zobrazuje 24h historii z HA recorderu).
+- Rozšířená pole `ExtendedHeatSet` (`Regulation`, `LeadingThermostat`) a týdenní editor rozvrhu termostatu.

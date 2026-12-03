@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -12,7 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import TngAirAuthError, TngAirClient, TngAirError
@@ -28,12 +29,34 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
-    }
-)
+
+def _credentials_schema(default_username: str = "") -> vol.Schema:
+    """Return a credentials schema with optional pre-filled username."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_USERNAME, default=default_username): str,
+            vol.Required(CONF_PASSWORD): str,
+        }
+    )
+
+
+async def _async_validate_credentials(
+    hass: HomeAssistant, username: str, password: str
+) -> dict[str, str]:
+    """Attempt login + snapshot read against tngsmart.cz and return any form errors."""
+    client = TngAirClient(
+        async_get_clientsession(hass),
+        username,
+        password,
+    )
+    try:
+        await client.async_login()
+        await client.async_get_snapshots()
+    except TngAirAuthError:
+        return {"base": "invalid_auth"}
+    except TngAirError:
+        return {"base": "cannot_connect"}
+    return {}
 
 
 class TngAirConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -57,25 +80,80 @@ class TngAirConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_USERNAME].lower())
             self._abort_if_unique_id_configured()
 
-            client = TngAirClient(
-                async_get_clientsession(self.hass),
-                user_input[CONF_USERNAME],
-                user_input[CONF_PASSWORD],
+            errors = await _async_validate_credentials(
+                self.hass, user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
-            try:
-                await client.async_login()
-                await client.async_get_snapshots()
-            except TngAirAuthError:
-                errors["base"] = "invalid_auth"
-            except TngAirError:
-                errors["base"] = "cannot_connect"
-            else:
+            if not errors:
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
+            step_id="user", data_schema=_credentials_schema(), errors=errors
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle re-authentication when credentials are rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask the user for updated credentials and reload the entry."""
+        reauth_entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        default_username = str(reauth_entry.data.get(CONF_USERNAME, ""))
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME]
+            password = user_input[CONF_PASSWORD]
+            errors = await _async_validate_credentials(self.hass, username, password)
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={
+                        CONF_USERNAME: username,
+                        CONF_PASSWORD: password,
+                    },
+                )
+            default_username = username
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=_credentials_schema(default_username),
+            description_placeholders={"username": default_username},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Allow updating portal credentials from the integration menu."""
+        reconfigure_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        default_username = str(reconfigure_entry.data.get(CONF_USERNAME, ""))
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME]
+            password = user_input[CONF_PASSWORD]
+            errors = await _async_validate_credentials(self.hass, username, password)
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry,
+                    title=username,
+                    data_updates={
+                        CONF_USERNAME: username,
+                        CONF_PASSWORD: password,
+                    },
+                )
+            default_username = username
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_credentials_schema(default_username),
+            errors=errors,
         )
 
 

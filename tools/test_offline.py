@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Load api/models.py directly, bypassing the package __init__ (which pulls in
@@ -30,6 +31,7 @@ HeatPumpSnapshot = models.HeatPumpSnapshot
 ThermostatSettings = models.ThermostatSettings
 UserIdentity = models.UserIdentity
 BasicSettings = models.BasicSettings
+interpolate_equitherm = models.interpolate_equitherm
 
 # The inline snapshot exactly as rendered on the CrossRoad page.
 CROSSROAD_JS = '''
@@ -184,6 +186,63 @@ def main() -> None:
     bs_pend = BasicSettings.from_read_model(pend_model)
     check("read pending flag", bs_pend.pending, True)
     check("non-pending stays false", bs2.pending, False)
+
+    print("\nextended BasicSettings properties + batch equitherm write:")
+    check("typed equit_curve", bs.equit_curve, 6)
+    check("typed heating_boost", bs.heating_boost, False)
+    check("typed emergency_mode", bs.emergency_mode, False)
+    check("typed boiler_boost", bs.boiler_boost, False)
+    check("typed pool_boost", bs.pool_boost, False)
+    check("typed acc_secure", bs.acc_secure, True)
+    check(
+        "typed equitherm_curve",
+        bs.equitherm_curve,
+        {"P20": 26, "P10": 31, "P0": 34, "M10": 37, "M20": 39},
+    )
+    batch = bs.to_write_body(
+        heating_mode=1,
+        equit_curve=6,
+        heating_boost=True,
+        boiler_boost=True,
+        equitherm_p20=24,
+        equitherm_p10=29,
+        equitherm_p0=35,
+        equitherm_m10=40,
+        equitherm_m20=44,
+    )
+    check("batch heating_mode", batch["HeatSet"]["HeatingMode"], 1)
+    check("batch equit_curve", batch["HeatSet"]["EquitCurve"], 6)
+    check("batch heating_boost", batch["HeatSet"]["Boost"], True)
+    check("batch boiler_boost", batch["BoilerSet"]["Boost"], True)
+    check("batch P20", batch["HeatTempEqCustom_P20"], 24)
+    check("batch P10", batch["HeatTempEqCustom_P10"], 29)
+    check("batch P0", batch["HeatTempEqCustom_P0"], 35)
+    check("batch M10", batch["HeatTempEqCustom_M10"], 40)
+    check("batch M20", batch["HeatTempEqCustom_M20"], 44)
+    check("batch keeps BoilerTemp", batch["BoilerTemp"], 51)
+    check("batch keeps AccSecure", batch["AccSecure"], True)
+
+    print("\nequitherm interpolation:")
+    curve = {"P20": 26, "P10": 30, "P0": 34, "M10": 38, "M20": 42}
+    check("exact P0", interpolate_equitherm(0.0, curve), 34.0)
+    check("midpoint +5 C", interpolate_equitherm(5.0, curve), 32.0)
+    check("midpoint -5 C", interpolate_equitherm(-5.0, curve), 36.0)
+    check("clamp +25 C", interpolate_equitherm(25.0, curve), 26.0)
+    check("clamp -25 C", interpolate_equitherm(-25.0, curve), 42.0)
+    check("none air temp", interpolate_equitherm(None, curve), None)
+
+    print("\nthermostat day/night schedule active target:")
+    # 2026-08-26 is Wednesday; expected_hours has True for 7..19, False otherwise.
+    day_dt = datetime(2026, 8, 26, 12, 0, tzinfo=timezone.utc)
+    night_dt = datetime(2026, 8, 26, 22, 0, tzinfo=timezone.utc)
+    check("schedule off -> always day", ts.active_target_temperature(night_dt), 22.5)
+    sched_json = json.loads(json.dumps(thermostat_json))
+    sched_json["Settings"]["DayNightEnabled"] = True
+    ts_sched = ThermostatSettings.from_json(sched_json)
+    check("schedule on, 12:00 is day", ts_sched.is_day_period(day_dt), True)
+    check("schedule on, 22:00 is night", ts_sched.is_day_period(night_dt), False)
+    check("schedule on, day target", ts_sched.active_target_temperature(day_dt), 22.5)
+    check("schedule on, night target", ts_sched.active_target_temperature(night_dt), 23)
 
     print()
     if failures:

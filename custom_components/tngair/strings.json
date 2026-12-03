@@ -8,6 +8,22 @@
           "username": "Uživatelské jméno",
           "password": "Heslo"
         }
+      },
+      "reauth_confirm": {
+        "title": "Znovu ověřit TnG-Air Smart",
+        "description": "Přihlášení pro účet {username} vypršelo nebo bylo odmítnuto. Zadejte aktuální údaje k tngsmart.cz.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo"
+        }
+      },
+      "reconfigure": {
+        "title": "Upravit přihlašovací údaje",
+        "description": "Změňte přihlašovací údaje k portálu tngsmart.cz.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo"
+        }
       }
     },
     "error": {
@@ -15,7 +31,9 @@
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz."
     },
     "abort": {
-      "already_configured": "Tento účet už je nakonfigurován."
+      "already_configured": "Tento účet už je nakonfigurován.",
+      "reauth_successful": "Opětovné ověření proběhlo úspěšně.",
+      "reconfigure_successful": "Přihlašovací údaje byly aktualizovány."
     }
   },
   "entity": {
@@ -34,6 +52,12 @@
       },
       "accumulation_temperature": {
         "name": "Teplota akumulace"
+      },
+      "equitherm_target_water_temp": {
+        "name": "Vypočtená teplota topné vody"
+      },
+      "last_data": {
+        "name": "Poslední data"
       }
     },
     "binary_sensor": {
@@ -52,7 +76,17 @@
     },
     "climate": {
       "thermostat": {
-        "name": "Termostat"
+        "name": "Termostat",
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "standard": "Standard",
+              "vacation": "Dovolená",
+              "boost": "Boost",
+              "schedule": "Rozvrh"
+            }
+          }
+        }
       }
     },
     "switch": {
@@ -64,6 +98,24 @@
       },
       "pool": {
         "name": "Ohřev bazénu"
+      },
+      "heating_boost": {
+        "name": "Boost vytápění"
+      },
+      "boiler_boost": {
+        "name": "Boost bojleru"
+      },
+      "emergency_mode": {
+        "name": "Nouzový režim"
+      },
+      "day_night_schedule": {
+        "name": "Denní/noční rozvrh"
+      },
+      "vacation_mode": {
+        "name": "Režim Dovolená"
+      },
+      "vacation_boiler_off": {
+        "name": "Vypnout bojler na dovolené"
       }
     },
     "number": {
@@ -75,6 +127,47 @@
       },
       "pool_temp": {
         "name": "Teplota bazénu"
+      },
+      "equitherm_p20": {
+        "name": "Ekviterm +20 °C"
+      },
+      "equitherm_p10": {
+        "name": "Ekviterm +10 °C"
+      },
+      "equitherm_p0": {
+        "name": "Ekviterm 0 °C"
+      },
+      "equitherm_m10": {
+        "name": "Ekviterm -10 °C"
+      },
+      "equitherm_m20": {
+        "name": "Ekviterm -20 °C"
+      },
+      "night_temperature": {
+        "name": "Noční teplota"
+      },
+      "vacation_temperature": {
+        "name": "Teplota pro dovolenou"
+      }
+    },
+    "select": {
+      "heating_mode": {
+        "name": "Režim vytápění",
+        "state": {
+          "constant": "Konstantní teplota",
+          "equitherm": "Ekviterm"
+        }
+      },
+      "equitherm_curve": {
+        "name": "Ekvitermní křivka",
+        "state": {
+          "curve_1": "Křivka 1",
+          "curve_2": "Křivka 2",
+          "curve_3": "Křivka 3",
+          "curve_4": "Křivka 4",
+          "curve_5": "Křivka 5",
+          "custom": "Vlastní"
+        }
       }
     }
   },
@@ -88,6 +181,20 @@
           "scan_interval": "Jak často se HA ptá portálu tngsmart.cz na nové hodnoty."
         }
       }
+    }
+  },
+  "exceptions": {
+    "settings_pending": {
+      "message": "Předchozí změna ještě nebyla potvrzena tepelným čerpadlem. Vyčkejte na potvrzení."
+    },
+    "write_failed": {
+      "message": "Nepodařilo se zapsat změnu do čerpadla: {error}"
+    },
+    "not_loaded": {
+      "message": "Nastavení termostatu ještě není načteno."
+    },
+    "pump_not_found": {
+      "message": "Nepodařilo se najít cílové tepelné čerpadlo TnG-Air."
     }
   }
 }

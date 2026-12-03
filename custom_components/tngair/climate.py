@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -15,13 +14,21 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import TngAirConfigEntry
-from .api import ThermostatSettings, TngAirError, TngAirPendingError
-from .const import MANUFACTURER
+from .api import BasicSettings, ThermostatSettings
+from .const import (
+    DOMAIN,
+    EQUIT_CURVE_CUSTOM,
+    EQUIT_CURVE_TO_OPTION,
+    HEATING_MODE_TO_OPTION,
+    PRESET_BOOST,
+    PRESET_SCHEDULE,
+    PRESET_STANDARD,
+    PRESET_VACATION,
+)
 from .entity import TngAirEntity
-
-_LOGGER = logging.getLogger(__name__)
 
 # The portal's day/night setpoints move in half-degree steps.
 TEMP_STEP = 0.5
@@ -45,21 +52,26 @@ async def async_setup_entry(
 
 
 class TngAirClimate(TngAirEntity, ClimateEntity):
-    """The house thermostat exposed as a climate entity.
-
-    The portal has no on/off for the thermostat itself, so a single HEAT mode is
-    exposed; the setpoint is what users actually change.  With the day/night
-    schedule disabled the portal drives one setpoint, so a target change is
-    written to both day and night -- matching the web UI's own behaviour.
-    """
+    """The house thermostat exposed as a climate entity."""
 
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = TEMP_STEP
     _attr_min_temp = TEMP_MIN
     _attr_max_temp = TEMP_MAX
-    _attr_hvac_modes = [HVACMode.HEAT]
-    _attr_hvac_mode = HVACMode.HEAT
-    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
+    )
+    _attr_preset_modes = [
+        PRESET_STANDARD,
+        PRESET_VACATION,
+        PRESET_BOOST,
+        PRESET_SCHEDULE,
+    ]
+    _enable_turn_on_off_backwards_compatibility = False
     _attr_translation_key = "thermostat"
     _attr_name = None  # the device is the thermostat; use the device name
 
@@ -75,9 +87,32 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
         return self.coordinator.data.thermostats.get(self._thermostat_id)
 
     @property
+    def _basic(self) -> BasicSettings | None:
+        """The current pump basic settings, if loaded."""
+        return self.coordinator.data.basic_settings.get(self._hp_hash)
+
+    @property
     def available(self) -> bool:
         """Available only once the thermostat settings have been read."""
         return super().available and self._thermostat is not None
+
+    @property
+    def hvac_mode(self) -> HVACMode:
+        """Return HEAT when house heating is enabled, OFF otherwise."""
+        basic = self._basic
+        if basic is None or basic.heating_on:
+            return HVACMode.HEAT
+        return HVACMode.OFF
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        """Current heating action based on pump state."""
+        if self.hvac_mode == HVACMode.OFF:
+            return HVACAction.OFF
+        snap = self.snapshot
+        if snap is None:
+            return None
+        return HVACAction.HEATING if snap.heating_on else HVACAction.IDLE
 
     @property
     def current_temperature(self) -> float | None:
@@ -90,53 +125,146 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
 
     @property
     def target_temperature(self) -> float | None:
-        """The active setpoint (day setpoint outside schedule mode)."""
+        """Active setpoint (day or night depending on schedule and current time)."""
         thermostat = self._thermostat
-        return thermostat.day_temperature if thermostat else None
+        if thermostat is None:
+            return None
+        return thermostat.active_target_temperature(dt_util.now())
 
     @property
-    def hvac_action(self) -> HVACAction | None:
-        """Whether the heat pump is currently heating."""
-        snap = self.snapshot
-        if snap is None:
-            return None
-        return HVACAction.HEATING if snap.heating_on else HVACAction.IDLE
+    def preset_mode(self) -> str:
+        """Return the active preset mode."""
+        vacation = self.coordinator.get_vacation_state(self._hp_hash)
+        if vacation.active:
+            return PRESET_VACATION
+        basic = self._basic
+        if basic is not None and basic.heating_boost:
+            return PRESET_BOOST
+        thermostat = self._thermostat
+        if thermostat is not None and thermostat.day_night_enabled:
+            return PRESET_SCHEDULE
+        return PRESET_STANDARD
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose the parts of the thermostat model HA has no slot for."""
+        """Expose additional thermostat, curve and vacation attributes for UI/automations."""
         thermostat = self._thermostat
         if thermostat is None:
             return {}
+        basic = self._basic
+        snap = self.snapshot
+        vacation = self.coordinator.get_vacation_state(self._hp_hash)
+
+        if basic and basic.equit_curve == EQUIT_CURVE_CUSTOM and basic.equitherm_curve:
+            curve = basic.equitherm_curve
+        elif snap and snap.equitherm_curve:
+            curve = snap.equitherm_curve
+        else:
+            curve = basic.equitherm_curve if basic else {}
+        heating_mode = (
+            HEATING_MODE_TO_OPTION.get(basic.heating_mode)
+            if basic and basic.heating_mode is not None
+            else None
+        )
+        equit_curve = (
+            EQUIT_CURVE_TO_OPTION.get(basic.equit_curve)
+            if basic and basic.equit_curve is not None
+            else None
+        )
+
         return {
+            "heat_pump_hash": self._hp_hash,
+            "day_temperature": thermostat.day_temperature,
             "night_temperature": thermostat.night_temperature,
             "day_night_schedule_enabled": thermostat.day_night_enabled,
-            "settings_pending_confirmation": thermostat.settings_pending,
+            "settings_pending_confirmation": bool(
+                thermostat.settings_pending or (basic and basic.pending)
+            ),
+            "vacation_mode": vacation.active,
+            "vacation_temperature": vacation.vacation_temp,
+            "heating_mode": heating_mode,
+            "equit_curve": equit_curve,
+            "equitherm_curve": curve,
         }
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Write a new setpoint via read-modify-write, then refresh."""
+        """Write a new setpoint via fresh read-modify-write, then refresh."""
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is None:
             return
         thermostat = self._thermostat
         if thermostat is None:
-            raise HomeAssistantError("thermostat settings not loaded yet")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="not_loaded"
+            )
 
-        # Outside schedule mode the portal uses a single setpoint; mirror it to
-        # both day and night so the value takes effect immediately.
-        overrides: dict[str, Any] = {"day_temperature": temperature}
-        if not thermostat.day_night_enabled:
+        overrides: dict[str, Any] = {}
+        if thermostat.day_night_enabled:
+            if thermostat.is_day_period(dt_util.now()):
+                overrides["day_temperature"] = temperature
+            else:
+                overrides["night_temperature"] = temperature
+        else:
+            # Outside schedule mode the portal drives one setpoint; mirror both.
+            overrides["day_temperature"] = temperature
             overrides["night_temperature"] = temperature
 
-        try:
-            await self.coordinator.client.async_set_thermostat(thermostat, **overrides)
-        except TngAirPendingError as err:
-            raise HomeAssistantError(
-                "Předchozí změna ještě nebyla potvrzena tepelným čerpadlem. "
-                "Vyčkejte na potvrzení."
-            ) from err
-        except TngAirError as err:
-            raise HomeAssistantError(f"could not set temperature: {err}") from err
+        await self.coordinator.async_update_thermostat(
+            self._hp_hash, self._thermostat_id, **overrides
+        )
 
-        await self.coordinator.async_request_refresh()
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Turn house heating on (HEAT) or off (OFF)."""
+        await self.coordinator.async_update_basic_settings(
+            self._hp_hash, heating_on=(hvac_mode == HVACMode.HEAT)
+        )
+
+    async def async_turn_on(self) -> None:
+        """Turn house heating on."""
+        await self.async_set_hvac_mode(HVACMode.HEAT)
+
+    async def async_turn_off(self) -> None:
+        """Turn house heating off."""
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Switch between Standard, Vacation, Boost, and Schedule presets."""
+        vacation = self.coordinator.get_vacation_state(self._hp_hash)
+
+        if preset_mode == PRESET_VACATION:
+            await self.coordinator.async_set_vacation_mode(self._hp_hash, True)
+            return
+
+        if vacation.active:
+            if preset_mode == PRESET_STANDARD:
+                await self.coordinator.async_set_vacation_mode(self._hp_hash, False)
+            elif preset_mode == PRESET_BOOST:
+                await self.coordinator.async_set_vacation_mode(
+                    self._hp_hash, False, override_heating_boost=True
+                )
+            elif preset_mode == PRESET_SCHEDULE:
+                await self.coordinator.async_set_vacation_mode(
+                    self._hp_hash, False, override_day_night_enabled=True
+                )
+            return
+
+        basic = self._basic
+        thermostat = self._thermostat
+
+        if preset_mode == PRESET_STANDARD:
+            if basic is not None and basic.heating_boost:
+                await self.coordinator.async_update_basic_settings(
+                    self._hp_hash, heating_boost=False
+                )
+            elif thermostat is not None and thermostat.day_night_enabled:
+                await self.coordinator.async_update_thermostat(
+                    self._hp_hash, self._thermostat_id, day_night_enabled=False
+                )
+        elif preset_mode == PRESET_BOOST:
+            await self.coordinator.async_update_basic_settings(
+                self._hp_hash, heating_boost=True
+            )
+        elif preset_mode == PRESET_SCHEDULE:
+            await self.coordinator.async_update_thermostat(
+                self._hp_hash, self._thermostat_id, day_night_enabled=True
+            )

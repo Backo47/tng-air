@@ -77,9 +77,56 @@ class AspNetSession:
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._on_page = on_page
 
+    @property
+    def base_url(self) -> str:
+        """Portal base URL for this session."""
+        return self._base_url
+
     def url_for(self, path: str) -> str:
         """Resolve `path` against the portal base URL."""
         return path if path.startswith("http") else f"{self._base_url}/{path.lstrip('/')}"
+
+    async def get_json_text(self, path: str) -> tuple[int, str]:
+        """GET a JSON endpoint, returning ``(status, body)`` (401/403 passed through)."""
+        url = self.url_for(path)
+        try:
+            async with self._session.get(
+                url,
+                headers={
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                },
+                timeout=self._timeout,
+            ) as response:
+                if response.status in (401, 403):
+                    return response.status, ""
+                response.raise_for_status()
+                return response.status, await response.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise TngAirConnectionError(f"GET {url} failed: {err}") from err
+
+    async def post_json_text(self, path: str, body: Any) -> tuple[int, str | None]:
+        """POST a JSON payload, returning ``(status, body)`` (401/403 passed through)."""
+        url = self.url_for(path)
+        try:
+            async with self._session.post(
+                url,
+                json=body,
+                headers={
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "Origin": self._base_url,
+                },
+                timeout=self._timeout,
+            ) as response:
+                if response.status in (401, 403):
+                    return response.status, None
+                response.raise_for_status()
+                if response.status == 204 or not response.content_length:
+                    return response.status, None
+                return response.status, await response.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise TngAirConnectionError(f"POST {url} failed: {err}") from err
 
     async def get(self, path: str) -> tuple[str, str]:
         """GET a page, returning its final URL and body."""

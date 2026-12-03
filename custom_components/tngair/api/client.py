@@ -14,17 +14,16 @@ plain JSON over the authenticated session cookie.  All pure parsing lives in
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
 from .aspnet import AspNetSession
 from .exceptions import (
     TngAirAuthError,
-    TngAirConnectionError,
     TngAirParseError,
     TngAirPendingError,
 )
@@ -75,6 +74,15 @@ class TngAirClient:
     def http(self) -> AspNetSession:
         """The underlying Web Forms session, for exploratory fetches."""
         return self._http
+
+    @property
+    def logged_in(self) -> bool:
+        """Whether the client currently holds a valid authenticated session."""
+        return self._logged_in
+
+    def invalidate_session(self) -> None:
+        """Mark the current session as expired so the next call logs in again."""
+        self._logged_in = False
 
     async def async_login(self) -> None:
         """Authenticate; the session cookie is kept for subsequent calls."""
@@ -157,23 +165,10 @@ class TngAirClient:
 
     async def _get_json(self, path: str) -> Any:
         """GET a JSON endpoint on the authenticated session."""
-        url = self._http.url_for(path)
-        try:
-            async with self._http._session.get(  # noqa: SLF001 - deliberate reuse
-                url,
-                headers={
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Accept": "application/json, text/javascript, */*; q=0.01",
-                },
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as response:
-                if response.status in (401, 403):
-                    self._logged_in = False
-                    raise TngAirAuthError(f"{path} returned {response.status}")
-                response.raise_for_status()
-                text = await response.text()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TngAirConnectionError(f"GET {url} failed: {err}") from err
+        status, text = await self._http.get_json_text(path)
+        if status in (401, 403):
+            self._logged_in = False
+            raise TngAirAuthError(f"{path} returned {status}")
 
         if f'name="{FIELD_PASSWORD}"' in text:
             self._logged_in = False
@@ -239,9 +234,10 @@ class TngAirClient:
             day_night_enabled=day_night_enabled,
         )
         ident = self._identity
+        safe_user = quote(ident.user_name, safe="")
         path = (
             f"/api/HeatPumpInsertThermostatSettings/"
-            f"{ident.user_id}-{settings.thermostat_id}-{ident.user_name}-{ident.user_id_hash}"
+            f"{ident.user_id}-{settings.thermostat_id}-{safe_user}-{ident.user_id_hash}"
         )
         await self._post_json(path, body)
 
@@ -291,37 +287,23 @@ class TngAirClient:
 
         body = settings.to_write_body(**overrides)
         ident = self._identity
+        safe_user = quote(ident.user_name, safe="")
         path = (
             f"{BASIC_SETTINGS_ENDPOINT}/"
             f"{ident.user_id}-{settings.heat_pump_hash}-{settings.mac}"
-            f"-{ident.user_name}-{ident.user_id_hash}"
+            f"-{safe_user}-{ident.user_id_hash}"
         )
         await self._post_json(path, body)
 
     async def _post_json(self, path: str, body: Any) -> Any:
         """POST a JSON body on the authenticated session; return decoded JSON or None."""
-        url = self._http.url_for(path)
+        status, text = await self._http.post_json_text(path, body)
+        if status in (401, 403):
+            self._logged_in = False
+            raise TngAirAuthError(f"{path} returned {status}")
+        if not text:
+            return None
         try:
-            async with self._http._session.post(  # noqa: SLF001 - deliberate reuse
-                url,
-                json=body,
-                headers={
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Accept": "application/json, text/javascript, */*; q=0.01",
-                    "Origin": DEFAULT_BASE_URL,
-                },
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as response:
-                if response.status in (401, 403):
-                    self._logged_in = False
-                    raise TngAirAuthError(f"{path} returned {response.status}")
-                response.raise_for_status()
-                if response.status == 204 or not response.content_length:
-                    return None
-                text = await response.text()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TngAirConnectionError(f"POST {url} failed: {err}") from err
-        try:
-            return json.loads(text) if text else None
+            return json.loads(text)
         except ValueError:
             return None

@@ -1,0 +1,2011 @@
+/* TnG-Air Custom Lovelace Card (zero external dependencies) */
+
+const CURVE_POINTS = [
+  { outside: 20, key: "P20", svcKey: "p20", label: "+20°" },
+  { outside: 10, key: "P10", svcKey: "p10", label: "+10°" },
+  { outside: 0, key: "P0", svcKey: "p0", label: "0°" },
+  { outside: -10, key: "M10", svcKey: "m10", label: "-10°" },
+  { outside: -20, key: "M20", svcKey: "m20", label: "-20°" },
+];
+
+const CURVE_OPTION_KEYS = [
+  { value: "curve_1", labelKey: "curve_1" },
+  { value: "curve_2", labelKey: "curve_2" },
+  { value: "curve_3", labelKey: "curve_3" },
+  { value: "curve_4", labelKey: "curve_4" },
+  { value: "curve_5", labelKey: "curve_5" },
+  { value: "custom", labelKey: "curve_custom" },
+];
+
+const PRESET_KEYS = [
+  { key: "standard", labelKey: "preset_standard" },
+  { key: "vacation", labelKey: "preset_vacation" },
+  { key: "boost", labelKey: "preset_boost" },
+  { key: "schedule", labelKey: "preset_schedule" },
+];
+
+const SERIES_META = [
+  { role: "air_temp", labelKey: "series_air", color: "#38bdf8" },
+  { role: "water_temp", labelKey: "series_water", color: "#f97316" },
+  { role: "eq_target", labelKey: "series_eq_target", color: "#f97316" },
+  { role: "acc_temp", labelKey: "series_acc", color: "#a855f7" },
+  { role: "room_temp", labelKey: "series_room", color: "#22c55e" },
+  { role: "boiler_temp", labelKey: "series_boiler", color: "#ec4899" },
+];
+
+const I18N = {
+  cs: {
+    no_entity:
+      "Nenalezena entita tepelného čerpadla TnG-Air. Vyberte entitu termostatu v nastavení karty.",
+    comm_error: "Chyba při komunikaci s čerpadlem",
+    pending_toast: "Předchozí změna ještě nebyla potvrzena čerpadlem.",
+    pending_banner: "⏳ Čerpadlo čeká na potvrzení předchozí změny…",
+    data_prefix: "Data",
+    ago_sec: "před {n} s",
+    ago_min: "před {n} min",
+    status_vacation: "Režim Dovolená",
+    status_off: "Vypnuto",
+    status_heat_boiler: "Topí + Bojler",
+    status_heat: "Topí",
+    status_boiler: "Ohřívá bojler",
+    status_idle: "Pohotovost",
+    sch_aria: "Schéma tepelného čerpadla",
+    sch_outside: "VENKU",
+    sch_valve: "3-C VENTIL",
+    sch_acc: "AKUMULACE",
+    sch_house: "DŮM / TOPENÍ",
+    sch_boiler: "BOJLER TUV",
+    sch_target: "Cíl",
+    sch_eq_target: "Ekviterm cíl",
+    sch_water_target: "Cíl vody",
+    room: "Místnost",
+    target: "Cíl",
+    toggle_heating: "Zapnout/vypnout topení",
+    preset_standard: "Standard",
+    preset_vacation: "Dovolená",
+    preset_boost: "Boost",
+    preset_schedule: "Rozvrh",
+    vac_active: "✈ Režim Dovolená aktivní",
+    vac_sub: "Udržuje {t} °C · po vypnutí obnoví původní nastavení",
+    vac_end: "Ukončit",
+    heating_label: "Topení",
+    boiler_label: "Bojler",
+    pool_label: "Bazén",
+    on: "ZAP",
+    off: "VYP",
+    boiler_boost: "Boost TUV",
+    mode_label: "Režim",
+    mode_eq: "Ekviterm",
+    mode_const: "Konstantní",
+    const_water_title: "Konstantní teplota topné vody",
+    curve_title: "Ekvitermní křivka",
+    curve_target_pill: "Cíl vody: {t}",
+    curve_1: "Křivka 1",
+    curve_2: "Křivka 2",
+    curve_3: "Křivka 3",
+    curve_4: "Křivka 4",
+    curve_5: "Křivka 5",
+    curve_custom: "Vlastní",
+    curve_unsaved: "Neuložené změny křivky",
+    cancel: "Zrušit",
+    save_curve: "Uložit křivku",
+    history_title: "Průběh teplot (24 h)",
+    refresh: "Obnovit graf",
+    now: "Teď",
+    series_air: "Venkovní",
+    series_water: "Topná voda",
+    series_eq_target: "Cíl vody (ekviterm)",
+    series_acc: "Akumulace",
+    series_room: "Místnost",
+    series_boiler: "Bojler",
+    ed_title: "Název karty (volitelné)",
+    ed_title_ph: "TnG-Air Tepelné čerpadlo",
+    ed_entity: "Entita termostatu (volitelné — prázdné = automaticky)",
+    ed_auto: "Automaticky",
+    ed_schematic: "Zobrazit schéma čerpadla",
+    ed_curve: "Zobrazit interaktivní ekvitermní křivku",
+    ed_chart: "Zobrazit 24h graf teplot",
+    ed_pool: "Zobrazit ovládání bazénu",
+  },
+  en: {
+    no_entity:
+      "No TnG-Air heat pump entity found. Select a thermostat entity in the card configuration.",
+    comm_error: "Error communicating with the heat pump",
+    pending_toast: "Previous change has not been confirmed by the heat pump yet.",
+    pending_banner: "⏳ Heat pump is awaiting confirmation of the previous change…",
+    data_prefix: "Updated",
+    ago_sec: "{n}s ago",
+    ago_min: "{n}m ago",
+    status_vacation: "Vacation mode",
+    status_off: "Off",
+    status_heat_boiler: "Heating + Boiler",
+    status_heat: "Heating",
+    status_boiler: "Heating boiler",
+    status_idle: "Idle",
+    sch_aria: "Heat pump schematic",
+    sch_outside: "OUTSIDE",
+    sch_valve: "3-WAY VALVE",
+    sch_acc: "ACCUMULATION",
+    sch_house: "HOUSE / HEATING",
+    sch_boiler: "DHW BOILER",
+    sch_target: "Target",
+    sch_eq_target: "Equitherm target",
+    sch_water_target: "Water target",
+    room: "Room",
+    target: "Target",
+    toggle_heating: "Turn heating on/off",
+    preset_standard: "Standard",
+    preset_vacation: "Vacation",
+    preset_boost: "Boost",
+    preset_schedule: "Schedule",
+    vac_active: "✈ Vacation mode active",
+    vac_sub: "Maintaining {t} °C · restores previous settings when turned off",
+    vac_end: "Stop",
+    heating_label: "Heating",
+    boiler_label: "Boiler",
+    pool_label: "Pool",
+    on: "ON",
+    off: "OFF",
+    boiler_boost: "DHW Boost",
+    mode_label: "Mode",
+    mode_eq: "Equitherm",
+    mode_const: "Constant",
+    const_water_title: "Constant heating water temperature",
+    curve_title: "Equitherm curve",
+    curve_target_pill: "Water target: {t}",
+    curve_1: "Curve 1",
+    curve_2: "Curve 2",
+    curve_3: "Curve 3",
+    curve_4: "Curve 4",
+    curve_5: "Curve 5",
+    curve_custom: "Custom",
+    curve_unsaved: "Unsaved curve changes",
+    cancel: "Cancel",
+    save_curve: "Save curve",
+    history_title: "Temperature history (24h)",
+    refresh: "Refresh chart",
+    now: "Now",
+    series_air: "Outside",
+    series_water: "Heating water",
+    series_eq_target: "Water target (equitherm)",
+    series_acc: "Accumulation",
+    series_room: "Room",
+    series_boiler: "Boiler",
+    ed_title: "Card title (optional)",
+    ed_title_ph: "TnG-Air Heat Pump",
+    ed_entity: "Thermostat entity (optional — empty = automatic)",
+    ed_auto: "Automatic",
+    ed_schematic: "Show heat pump schematic",
+    ed_curve: "Show interactive equitherm curve",
+    ed_chart: "Show 24h temperature chart",
+    ed_pool: "Show pool controls",
+  },
+};
+
+const HISTORY_TTL_MS = 5 * 60 * 1000;
+
+function getLang(hass) {
+  const raw = (hass?.language || navigator?.language || "en").toLowerCase();
+  return raw.startsWith("cs") ? "cs" : "en";
+}
+
+function t(lang, key, vars = null) {
+  const dict = I18N[lang] || I18N.en;
+  let str = dict[key] ?? I18N.en[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return str;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function numVal(stateObj) {
+  if (!stateObj || stateObj.state === "unavailable" || stateObj.state === "unknown") {
+    return null;
+  }
+  const v = Number(stateObj.state);
+  return Number.isFinite(v) ? v : null;
+}
+
+function fmtTemp(val, digits = 1) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) {
+    return "—";
+  }
+  return `${Number(val).toFixed(digits)} °C`;
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+function interpolateCurve(airTemp, curve) {
+  if (airTemp === null || !curve) return null;
+  const pts = CURVE_POINTS
+    .map((p) => ({ x: p.outside, y: Number(curve[p.key]) }))
+    .filter((p) => Number.isFinite(p.y))
+    .sort((a, b) => a.x - b.x);
+  if (!pts.length) return null;
+  if (airTemp <= pts[0].x) return Math.round(pts[0].y * 10) / 10;
+  if (airTemp >= pts[pts.length - 1].x) {
+    return Math.round(pts[pts.length - 1].y * 10) / 10;
+  }
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (airTemp >= a.x && airTemp <= b.x) {
+      if (b.x === a.x) return Math.round(a.y * 10) / 10;
+      const ratio = (airTemp - a.x) / (b.x - a.x);
+      return Math.round((a.y + ratio * (b.y - a.y)) * 10) / 10;
+    }
+  }
+  return null;
+}
+
+function formatRelativeTime(isoString, lang) {
+  if (!isoString) return "";
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return "";
+  const diffSec = Math.max(0, Math.round((Date.now() - dt.getTime()) / 1000));
+  if (diffSec < 60) return t(lang, "ago_sec", { n: diffSec });
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return t(lang, "ago_min", { n: diffMin });
+  return dt.toLocaleTimeString(lang === "cs" ? "cs-CZ" : "en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+class TngAirHeatPumpCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {
+      show_schematic: true,
+      show_curve: true,
+      show_chart: true,
+      show_pool: false,
+    };
+    this._hass = null;
+    this._entities = {};
+    this._draftCurve = null;
+    this._draggingIdx = null;
+    this._historyData = null;
+    this._historyFetchedAt = 0;
+    this._historyLoading = false;
+    this._hiddenSeries = new Set();
+    this._hoverX = null;
+    this._toastMsg = "";
+    this._toastTimer = null;
+    this._lastSignature = null;
+  }
+
+  static getConfigElement() {
+    return document.createElement("tngair-heatpump-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      show_schematic: true,
+      show_curve: true,
+      show_chart: true,
+      show_pool: false,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      show_schematic: true,
+      show_curve: true,
+      show_chart: true,
+      show_pool: false,
+      ...config,
+    };
+    this._historyFetchedAt = 0;
+    this._lastSignature = null;
+    this._render();
+  }
+
+  getCardSize() {
+    let size = 4;
+    if (this._config.show_schematic) size += 2;
+    if (this._config.show_curve) size += 3;
+    if (this._config.show_chart) size += 3;
+    return size;
+  }
+
+  _computeStateSignature() {
+    const lang = getLang(this._hass);
+    const parts = [lang, JSON.stringify(this._config), String(this._toastMsg)];
+    const uniqueIds = [...new Set(Object.values(this._entities).filter(Boolean))].sort();
+    for (const eid of uniqueIds) {
+      const st = this._hass?.states?.[eid];
+      if (!st) {
+        parts.push(`${eid}:missing`);
+        continue;
+      }
+      parts.push(`${eid}:${st.state}:${st.last_updated}`);
+      if (eid === this._entities.climate && st.attributes) {
+        const a = st.attributes;
+        parts.push(
+          [
+            a.temperature,
+            a.current_temperature,
+            a.hvac_action,
+            a.preset_mode,
+            a.vacation_mode,
+            a.vacation_temperature,
+            a.heating_mode,
+            a.equit_curve,
+            a.settings_pending_confirmation,
+            JSON.stringify(a.equitherm_curve || {}),
+          ].join("|")
+        );
+      }
+    }
+    return parts.join(";");
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._resolveEntities();
+
+    // Never disrupt an active pointer drag on the equitherm SVG.
+    if (this._draggingIdx !== null) {
+      return;
+    }
+
+    // Clear draft once pump state catches up or if user hasn't modified anything.
+    if (this._draftCurve) {
+      const liveCurve = this._readLiveCurve();
+      const matches = CURVE_POINTS.every(
+        (p) => Number(this._draftCurve[p.key]) === Number(liveCurve[p.key])
+      );
+      if (matches) {
+        this._draftCurve = null;
+        this._lastSignature = null;
+      }
+    }
+
+    if (
+      this._config.show_chart &&
+      !this._historyLoading &&
+      Date.now() - this._historyFetchedAt > HISTORY_TTL_MS
+    ) {
+      this._fetchHistory();
+    }
+
+    // Skip re-rendering while the user interacts with a native <select> or slider.
+    const activeTag = this.shadowRoot?.activeElement?.tagName;
+    if (activeTag === "INPUT" || activeTag === "SELECT") {
+      return;
+    }
+
+    const sig = this._computeStateSignature();
+    if (sig === this._lastSignature) {
+      return;
+    }
+    this._lastSignature = sig;
+    this._render();
+  }
+
+  _findClimateEntityId() {
+    if (!this._hass) return null;
+    if (this._config.entity && this._hass.states[this._config.entity]) {
+      return this._config.entity;
+    }
+    const states = this._hass.states || {};
+    for (const [eid, st] of Object.entries(states)) {
+      if (eid.startsWith("climate.") && st.attributes?.heat_pump_hash) {
+        return eid;
+      }
+    }
+    for (const eid of Object.keys(states)) {
+      if (eid.startsWith("climate.") && this._hass.entities?.[eid]?.platform === "tngair") {
+        return eid;
+      }
+    }
+    return null;
+  }
+
+  _resolveEntities() {
+    if (!this._hass) return;
+    const climateId = this._findClimateEntityId();
+    const map = { climate: climateId };
+    if (!climateId) {
+      this._entities = map;
+      return;
+    }
+
+    const reg = this._hass.entities || {};
+    const climateEntry = reg[climateId];
+    const deviceId = climateEntry?.device_id;
+
+    let candidates = [];
+    if (deviceId) {
+      candidates = Object.keys(reg).filter(
+        (eid) => reg[eid]?.device_id === deviceId && this._hass.states[eid]
+      );
+    } else {
+      const baseSlug = climateId.replace(/^climate\./, "").replace(/_thermostat$/, "");
+      candidates = Object.keys(this._hass.states).filter((eid) =>
+        eid.includes(baseSlug)
+      );
+    }
+
+    const byKey = new Map();
+    for (const eid of candidates) {
+      const entry = reg[eid];
+      const st = this._hass.states[eid];
+      const domain = eid.split(".")[0];
+      const tk = entry?.translation_key || "";
+      const icon = st?.attributes?.icon || "";
+      const dc = st?.attributes?.device_class || "";
+      const slug = eid.split(".")[1] || "";
+
+      const assign = (role) => {
+        if (!byKey.has(role)) byKey.set(role, eid);
+      };
+
+      if (domain === "sensor") {
+        if (tk === "equitherm_target_water_temp" || icon === "mdi:thermometer-auto" || /equitherm_target_water_temp|vypoctena_teplota_topne_vody/.test(slug)) assign("eq_target");
+        else if (tk === "air_temperature" || /_(air_temperature|venkovni_teplota)$/.test(slug)) assign("air_temp");
+        else if (tk === "room_temperature" || /_(room_temperature|teplota_v_mistnosti)$/.test(slug)) assign("room_temp");
+        else if (tk === "heating_water_temperature" || /_(heating_water_temperature|teplota_topne_vody)$/.test(slug)) assign("water_temp");
+        else if (tk === "boiler_temperature" || /_(boiler_temperature|teplota_bojleru)$/.test(slug)) assign("boiler_temp");
+        else if (tk === "accumulation_temperature" || /_(accumulation_temperature|teplota_akumulace)$/.test(slug)) assign("acc_temp");
+        else if (tk === "last_data" || dc === "timestamp") assign("last_data");
+      } else if (domain === "binary_sensor") {
+        if (tk === "heating_on" || /_(heating_on|topeni)$/.test(slug)) assign("heating_on_bin");
+        else if (tk === "boiler_on" || /_(boiler_on|ohrev_bojleru)$/.test(slug)) assign("boiler_on_bin");
+        else if (tk === "mode_equitherm" || /_(mode_equitherm|ekvitermni_rezim)$/.test(slug)) assign("mode_eq_bin");
+        else if (tk === "settings_pending" || dc === "running" || /settings_pending|ceka_na_potvrzeni/.test(slug)) assign("pending");
+      } else if (domain === "select") {
+        if (tk === "heating_mode" || icon === "mdi:heating-coil" || /heating_mode|rezim_vytapeni/.test(slug)) assign("heating_mode");
+        else if (tk === "equitherm_curve" || icon === "mdi:chart-bell-curve-cumulative" || /equitherm_curve|ekvitermni_krivka/.test(slug)) assign("equitherm_curve");
+      } else if (domain === "switch") {
+        if (tk === "heating" || icon === "mdi:radiator") assign("heating_sw");
+        else if (tk === "boiler" || icon === "mdi:water-boiler") assign("boiler_sw");
+        else if (tk === "pool" || icon === "mdi:pool") assign("pool_sw");
+        else if (tk === "heating_boost" || icon === "mdi:fire") assign("heating_boost");
+        else if (tk === "boiler_boost" || icon === "mdi:water-boiler-alert") assign("boiler_boost");
+        else if (tk === "emergency_mode" || icon === "mdi:alert-octagon") assign("emergency_sw");
+        else if (tk === "day_night_schedule" || icon === "mdi:calendar-clock") assign("schedule_sw");
+        else if (tk === "vacation_mode" || (icon === "mdi:airplane" && domain === "switch")) assign("vacation_sw");
+        else if (tk === "vacation_boiler_off" || icon === "mdi:water-boiler-off") assign("vacation_boiler_sw");
+      } else if (domain === "number") {
+        if (tk === "heating_water_temp" || /_(heating_water_temp|teplota_topne_vody)$/.test(slug)) assign("water_setpoint");
+        else if (tk === "boiler_temp" || /_(boiler_temp|teplota_bojleru)$/.test(slug)) assign("boiler_setpoint");
+        else if (tk === "pool_temp" || /_(pool_temp|teplota_bazenu)$/.test(slug)) assign("pool_setpoint");
+        else if (tk === "night_temperature" || icon === "mdi:weather-night") assign("night_temp");
+        else if (tk === "vacation_temperature" || icon === "mdi:airplane") assign("vacation_temp");
+        else if (tk === "equitherm_p20" || /p20|20_c$/.test(slug)) assign("eq_p20");
+        else if (tk === "equitherm_p10" || /p10|10_c$/.test(slug)) assign("eq_p10");
+        else if (tk === "equitherm_p0" || /_p0$|_0_c$/.test(slug)) assign("eq_p0");
+        else if (tk === "equitherm_m10" || /m10/.test(slug)) assign("eq_m10");
+        else if (tk === "equitherm_m20" || /m20/.test(slug)) assign("eq_m20");
+      }
+    }
+
+    for (const [k, v] of byKey.entries()) {
+      map[k] = v;
+    }
+    this._entities = map;
+  }
+
+  _st(role) {
+    const eid = this._entities[role];
+    return eid && this._hass ? this._hass.states[eid] : null;
+  }
+
+  _readLiveCurve() {
+    const climate = this._st("climate");
+    const attrCurve = climate?.attributes?.equitherm_curve || {};
+    const eqTarget = this._st("eq_target");
+    const eqAttrCurve = eqTarget?.attributes?.curve || {};
+
+    const curve = {};
+    for (const pt of CURVE_POINTS) {
+      const fromAttr = attrCurve[pt.key] ?? eqAttrCurve[pt.key];
+      const numEntity = this._st(`eq_${pt.key.toLowerCase()}`);
+      const fromNum = numVal(numEntity);
+      const val =
+        fromAttr !== undefined && fromAttr !== null
+          ? fromAttr
+          : fromNum !== null
+            ? fromNum
+            : 35;
+      curve[pt.key] = clamp(Math.round(Number(val)), 15, 55);
+    }
+    return curve;
+  }
+
+  _activeCurve() {
+    return this._draftCurve || this._readLiveCurve();
+  }
+
+  _isPending() {
+    const bin = this._st("pending");
+    if (bin && bin.state === "on") return true;
+    const climate = this._st("climate");
+    return Boolean(climate?.attributes?.settings_pending_confirmation);
+  }
+
+  _isEquitherm() {
+    const climate = this._st("climate");
+    const heatingMode =
+      this._st("heating_mode")?.state || climate?.attributes?.heating_mode || "constant";
+    return heatingMode === "equitherm" || this._st("mode_eq_bin")?.state === "on";
+  }
+
+  _visibleSeriesMeta(isEquitherm = this._isEquitherm()) {
+    return SERIES_META.filter((m) => {
+      if (isEquitherm && m.role === "water_temp") return false;
+      if (!isEquitherm && m.role === "eq_target") return false;
+      return true;
+    });
+  }
+
+  _showToast(msg) {
+    this._toastMsg = msg;
+    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this._toastMsg = "";
+      this._lastSignature = null;
+      this._render();
+    }, 3500);
+    this._lastSignature = null;
+    this._render();
+  }
+
+  async _callService(domain, service, data) {
+    if (!this._hass) return;
+    const lang = getLang(this._hass);
+    try {
+      await this._hass.callService(domain, service, data);
+    } catch (err) {
+      this._showToast(err?.message || t(lang, "comm_error"));
+    }
+  }
+
+  async _fetchHistory() {
+    const sensorIds = SERIES_META.map((s) => this._entities[s.role]).filter(Boolean);
+    if (!this._hass || !sensorIds.length) return;
+    this._historyLoading = true;
+    this._historyFetchedAt = Date.now();
+    try {
+      const start = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const end = new Date().toISOString();
+      const path =
+        `history/period/${encodeURIComponent(start)}` +
+        `?filter_entity_id=${encodeURIComponent(sensorIds.join(","))}` +
+        `&end_time=${encodeURIComponent(end)}&minimal_response&no_attributes`;
+      const result = await this._hass.callApi("GET", path);
+      const parsed = {};
+      if (Array.isArray(result)) {
+        for (const entityHistory of result) {
+          if (!Array.isArray(entityHistory) || !entityHistory.length) continue;
+          const eid = entityHistory[0].entity_id;
+          const meta = SERIES_META.find((s) => this._entities[s.role] === eid);
+          if (!meta) continue;
+          parsed[meta.role] = entityHistory
+            .map((pt) => ({
+              t: new Date(pt.last_changed || pt.last_updated).getTime(),
+              v: Number(pt.state),
+            }))
+            .filter((pt) => Number.isFinite(pt.t) && Number.isFinite(pt.v));
+        }
+      }
+      this._historyData = parsed;
+    } catch (_err) {
+      // Retry transient history errors after 30 seconds instead of 5 minutes.
+      this._historyFetchedAt = Date.now() - HISTORY_TTL_MS + 30_000;
+    } finally {
+      this._historyLoading = false;
+      if (this._draggingIdx === null) {
+        this._lastSignature = null;
+        this._render();
+      }
+    }
+  }
+
+  _svgCoordsForPoint(index, waterTemp) {
+    const left = 42;
+    const right = 436;
+    const top = 18;
+    const bottom = 178;
+    const x = left + (index / (CURVE_POINTS.length - 1)) * (right - left);
+    const y = bottom - ((clamp(waterTemp, 15, 55) - 15) / 40) * (bottom - top);
+    return { x, y };
+  }
+
+  _svgXForOutsideTemp(outsideTemp) {
+    const left = 42;
+    const right = 436;
+    const ratio = (20 - clamp(outsideTemp, -20, 20)) / 40;
+    return left + ratio * (right - left);
+  }
+
+  _svgYForWaterTemp(waterTemp) {
+    const top = 18;
+    const bottom = 178;
+    return bottom - ((clamp(waterTemp, 15, 55) - 15) / 40) * (bottom - top);
+  }
+
+  _updateCurveSvgInPlace() {
+    const svg = this.shadowRoot?.querySelector(".curve-svg");
+    if (!svg || !this._draftCurve) return;
+    const lang = getLang(this._hass);
+    const coords = CURVE_POINTS.map((p, idx) =>
+      this._svgCoordsForPoint(idx, this._draftCurve[p.key])
+    );
+    const linePts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const areaPts = `${coords[0].x.toFixed(1)},178 ${linePts} ${coords[coords.length - 1].x.toFixed(1)},178`;
+
+    const poly = svg.querySelector(".curve-line");
+    const area = svg.querySelector(".curve-area");
+    if (poly) poly.setAttribute("points", linePts);
+    if (area) area.setAttribute("points", areaPts);
+
+    coords.forEach((c, idx) => {
+      const g = svg.querySelector(`.curve-handle[data-idx="${idx}"]`);
+      if (!g) return;
+      const circle = g.querySelector("circle.handle-dot");
+      const hit = g.querySelector("circle.handle-hit");
+      const lbl = g.querySelector("text.handle-val");
+      if (circle) {
+        circle.setAttribute("cx", c.x.toFixed(1));
+        circle.setAttribute("cy", c.y.toFixed(1));
+      }
+      if (hit) {
+        hit.setAttribute("cx", c.x.toFixed(1));
+        hit.setAttribute("cy", c.y.toFixed(1));
+      }
+      if (lbl) {
+        lbl.setAttribute("x", c.x.toFixed(1));
+        lbl.setAttribute("y", (c.y - 12).toFixed(1));
+        lbl.textContent = `${this._draftCurve[CURVE_POINTS[idx].key]}°`;
+      }
+    });
+
+    const inputs = this.shadowRoot.querySelectorAll(".pt-val");
+    inputs.forEach((el, idx) => {
+      const pt = CURVE_POINTS[idx];
+      if (pt) el.textContent = `${this._draftCurve[pt.key]}°`;
+    });
+
+    const airTemp = numVal(this._st("air_temp"));
+    const calcWater = interpolateCurve(airTemp, this._draftCurve);
+    const calcEl = this.shadowRoot.querySelector(".calc-water-pill");
+    if (calcEl && calcWater !== null) {
+      calcEl.textContent = t(lang, "curve_target_pill", {
+        t: fmtTemp(calcWater),
+      });
+    }
+    const opDot = svg.querySelector(".op-target-dot");
+    if (opDot && airTemp !== null && calcWater !== null) {
+      opDot.setAttribute("cx", this._svgXForOutsideTemp(airTemp).toFixed(1));
+      opDot.setAttribute("cy", this._svgYForWaterTemp(calcWater).toFixed(1));
+    }
+  }
+
+  _bindEvents() {
+    const root = this.shadowRoot;
+    if (!root) return;
+
+    root.querySelectorAll("[data-action]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const action = el.dataset.action;
+        this._handleAction(action, el.dataset);
+      });
+    });
+
+    const curveSelect = root.querySelector(".curve-select");
+    if (curveSelect) {
+      curveSelect.addEventListener("change", (ev) => {
+        const eid = this._entities.equitherm_curve;
+        if (eid) {
+          this._callService("select", "select_option", {
+            entity_id: eid,
+            option: ev.target.value,
+          });
+        }
+      });
+    }
+
+    const waterSlider = root.querySelector(".const-water-slider");
+    if (waterSlider) {
+      waterSlider.addEventListener("change", (ev) => {
+        const eid = this._entities.water_setpoint;
+        if (eid) {
+          this._callService("number", "set_value", {
+            entity_id: eid,
+            value: Number(ev.target.value),
+          });
+        }
+      });
+    }
+
+    const svg = root.querySelector(".curve-svg");
+    if (svg) {
+      svg.querySelectorAll(".curve-handle").forEach((handle) => {
+        handle.addEventListener("pointerdown", (ev) => {
+          if (this._isPending()) return;
+          const idx = Number(handle.dataset.idx);
+          if (!Number.isInteger(idx)) return;
+          ev.preventDefault();
+          handle.setPointerCapture(ev.pointerId);
+          this._draggingIdx = idx;
+          if (!this._draftCurve) {
+            this._draftCurve = { ...this._readLiveCurve() };
+          }
+        });
+
+        handle.addEventListener("pointermove", (ev) => {
+          if (this._draggingIdx === null) return;
+          const rect = svg.getBoundingClientRect();
+          if (!rect.height) return;
+          const viewY = ((ev.clientY - rect.top) / rect.height) * 210;
+          const temp = Math.round(15 + ((178 - viewY) / (178 - 18)) * 40);
+          const key = CURVE_POINTS[this._draggingIdx].key;
+          const clamped = clamp(temp, 15, 55);
+          if (this._draftCurve[key] !== clamped) {
+            this._draftCurve[key] = clamped;
+            this._updateCurveSvgInPlace();
+          }
+        });
+
+        const endDrag = (ev) => {
+          if (this._draggingIdx === null) return;
+          try {
+            handle.releasePointerCapture(ev.pointerId);
+          } catch (_e) {
+            // Ignore if capture was already released.
+          }
+          this._draggingIdx = null;
+          this._lastSignature = null;
+          this._render();
+        };
+        handle.addEventListener("pointerup", endDrag);
+        handle.addEventListener("pointercancel", endDrag);
+      });
+    }
+
+    const chartSvg = root.querySelector(".history-svg");
+    if (chartSvg) {
+      chartSvg.addEventListener("pointermove", (ev) => {
+        const rect = chartSvg.getBoundingClientRect();
+        if (!rect.width) return;
+        const viewX = ((ev.clientX - rect.left) / rect.width) * 460;
+        this._hoverX = clamp(viewX, 38, 446);
+        this._updateChartCrosshair();
+      });
+      chartSvg.addEventListener("pointerleave", () => {
+        this._hoverX = null;
+        this._updateChartCrosshair();
+      });
+    }
+  }
+
+  _updateChartCrosshair() {
+    const svg = this.shadowRoot?.querySelector(".history-svg");
+    const tooltip = this.shadowRoot?.querySelector(".history-tooltip");
+    if (!svg || !tooltip || !this._historyData) return;
+    const line = svg.querySelector(".crosshair-line");
+    if (this._hoverX === null) {
+      if (line) line.setAttribute("opacity", "0");
+      tooltip.style.display = "none";
+      return;
+    }
+
+    const lang = getLang(this._hass);
+    const now = Date.now();
+    const minT = now - 24 * 3600 * 1000;
+    const ratio = (this._hoverX - 38) / (446 - 38);
+    const targetT = minT + ratio * (now - minT);
+
+    if (line) {
+      line.setAttribute("x1", this._hoverX.toFixed(1));
+      line.setAttribute("x2", this._hoverX.toFixed(1));
+      line.setAttribute("opacity", "1");
+    }
+
+    const items = [];
+    for (const meta of this._visibleSeriesMeta()) {
+      if (this._hiddenSeries.has(meta.role)) continue;
+      const pts = this._historyData[meta.role];
+      if (!pts || !pts.length) continue;
+      let nearest = pts[0];
+      let bestDist = Math.abs(pts[0].t - targetT);
+      for (let i = 1; i < pts.length; i += 1) {
+        const d = Math.abs(pts[i].t - targetT);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = pts[i];
+        }
+      }
+      items.push(
+        `<span style="color:${meta.color}">●</span> ${escapeHtml(t(lang, meta.labelKey))}: <b>${nearest.v.toFixed(1)}°C</b>`
+      );
+    }
+
+    const timeStr = new Date(targetT).toLocaleTimeString(lang === "cs" ? "cs-CZ" : "en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    tooltip.innerHTML = `<span class="tt-time">${timeStr}</span> ${items.join(" · ")}`;
+    tooltip.style.display = "flex";
+  }
+
+  _handleAction(action, dataset) {
+    const lang = getLang(this._hass);
+    const climateId = this._entities.climate;
+    const climate = this._st("climate");
+    const hpHash = climate?.attributes?.heat_pump_hash;
+
+    if (action === "toggle-series") {
+      const role = dataset.role;
+      if (this._hiddenSeries.has(role)) this._hiddenSeries.delete(role);
+      else this._hiddenSeries.add(role);
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "refresh-history") {
+      this._fetchHistory();
+      return;
+    }
+
+    if (action === "curve-step") {
+      if (this._isPending()) return;
+      if (!this._draftCurve) this._draftCurve = { ...this._readLiveCurve() };
+      const key = dataset.key;
+      const delta = Number(dataset.delta);
+      this._draftCurve[key] = clamp(Number(this._draftCurve[key]) + delta, 15, 55);
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "curve-reset") {
+      this._draftCurve = null;
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "curve-save") {
+      if (!this._draftCurve || this._isPending()) return;
+      const payload = { equit_curve: "custom" };
+      if (hpHash) payload.heat_pump_hash = hpHash;
+      for (const pt of CURVE_POINTS) {
+        payload[pt.svcKey] = Number(this._draftCurve[pt.key]);
+      }
+      this._callService("tngair", "set_equitherm_curve", payload);
+      return;
+    }
+
+    if (this._isPending()) {
+      this._showToast(t(lang, "pending_toast"));
+      return;
+    }
+
+    switch (action) {
+      case "temp-step": {
+        if (!climateId || !climate) break;
+        const cur = Number(climate.attributes?.temperature);
+        if (!Number.isFinite(cur)) break;
+        const next = clamp(Math.round((cur + Number(dataset.delta)) * 2) / 2, 5, 35);
+        this._callService("climate", "set_temperature", {
+          entity_id: climateId,
+          temperature: next,
+        });
+        break;
+      }
+      case "toggle-hvac": {
+        if (!climateId || !climate) break;
+        const nextMode = climate.state === "off" ? "heat" : "off";
+        this._callService("climate", "set_hvac_mode", {
+          entity_id: climateId,
+          hvac_mode: nextMode,
+        });
+        break;
+      }
+      case "set-preset": {
+        if (!climateId) break;
+        this._callService("climate", "set_preset_mode", {
+          entity_id: climateId,
+          preset_mode: dataset.preset,
+        });
+        break;
+      }
+      case "vacation-temp-step": {
+        const eid = this._entities.vacation_temp;
+        const cur = numVal(this._st("vacation_temp")) ?? 16;
+        if (!eid) break;
+        const next = clamp(Math.round((cur + Number(dataset.delta)) * 2) / 2, 10, 25);
+        this._callService("number", "set_value", { entity_id: eid, value: next });
+        break;
+      }
+      case "toggle-switch": {
+        const eid = this._entities[dataset.role];
+        if (eid) this._callService("switch", "toggle", { entity_id: eid });
+        break;
+      }
+      case "toggle-equitherm": {
+        const eid = this._entities.heating_mode;
+        const st = this._st("heating_mode");
+        if (!eid || !st) break;
+        const next = st.state === "equitherm" ? "constant" : "equitherm";
+        this._callService("select", "select_option", { entity_id: eid, option: next });
+        break;
+      }
+      case "number-step": {
+        const eid = this._entities[dataset.role];
+        const st = this._st(dataset.role);
+        const cur = numVal(st);
+        if (!eid || cur === null) break;
+        const min = Number(st.attributes?.min ?? 15);
+        const max = Number(st.attributes?.max ?? 60);
+        const next = clamp(Math.round(cur + Number(dataset.delta)), min, max);
+        this._callService("number", "set_value", { entity_id: eid, value: next });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  _renderSchematic(data, lang) {
+    const {
+      airTemp,
+      roomTemp,
+      targetTemp,
+      waterTemp,
+      waterSetpoint,
+      eqTargetWater,
+      boilerTemp,
+      boilerSetpoint,
+      accTemp,
+      heatingActive,
+      boilerActive,
+      isEquitherm,
+    } = data;
+
+    const fanActive = heatingActive || boilerActive;
+    const heatStroke = heatingActive ? "#f97316" : "var(--divider-color, #475569)";
+    const boilerStroke = boilerActive ? "#38bdf8" : "var(--divider-color, #475569)";
+    const effectiveTargetWater =
+      eqTargetWater ?? interpolateCurve(airTemp, this._readLiveCurve());
+    const accSubtitle = isEquitherm
+      ? `${t(lang, "sch_eq_target")}: ${fmtTemp(effectiveTargetWater)}`
+      : `${t(lang, "sch_water_target")}: ${fmtTemp(waterSetpoint ?? waterTemp, 0)}`;
+
+    return `
+      <div class="schematic-wrap">
+        <svg viewBox="0 0 460 172" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
+          <!-- Outdoor unit -->
+          <rect x="6" y="38" width="96" height="96" rx="12" class="sch-box ${fanActive ? "sch-active" : ""}" />
+          <circle cx="54" cy="72" r="20" class="sch-fan-ring" />
+          <g class="sch-fan ${fanActive ? "spinning" : ""}" style="transform-origin: 54px 72px">
+            <path d="M54 72 C48 58, 60 56, 54 72 C68 66, 70 78, 54 72 C60 86, 48 88, 54 72 C40 78, 38 66, 54 72 Z" fill="currentColor" />
+          </g>
+          <text x="54" y="109" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
+          <text x="54" y="125" class="sch-val">${fmtTemp(airTemp)}</text>
+
+          <!-- Pipe Outdoor -> 3-way valve -->
+          <line x1="102" y1="86" x2="128" y2="86" stroke="${fanActive ? "#22c55e" : "var(--divider-color, #475569)"}" stroke-width="3" class="${fanActive ? "flow-line" : ""}" />
+
+          <!-- 3-way valve -->
+          <circle cx="146" cy="86" r="18" class="sch-box sch-valve" />
+          <path d="M134 86 L146 86" stroke="${fanActive ? "#22c55e" : "var(--divider-color, #475569)"}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M146 86 L146 74" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M146 86 L146 98" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <circle cx="146" cy="86" r="3" fill="var(--primary-text-color, #e2e8f0)" />
+          <text x="146" y="117" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
+
+          <!-- Upper branch: 3-way valve -> Accumulation -->
+          <path d="M146 68 L146 46 L194 46" fill="none" stroke="${heatStroke}" stroke-width="3" class="${heatingActive ? "flow-line" : ""}" />
+          <rect x="194" y="10" width="118" height="72" rx="12" class="sch-box ${heatingActive ? "sch-heat-on" : ""}" />
+          <text x="253" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
+          <text x="253" y="50" class="sch-val-lg">${fmtTemp(accTemp)}</text>
+          <text x="253" y="69" class="sch-sub">${escapeHtml(accSubtitle)}</text>
+
+          <!-- Pipe Accumulation -> House / Heating -->
+          <line x1="312" y1="46" x2="342" y2="46" stroke="${heatStroke}" stroke-width="3" class="${heatingActive ? "flow-line" : ""}" />
+          <rect x="342" y="10" width="112" height="72" rx="12" class="sch-box ${heatingActive ? "sch-heat-on" : ""}" />
+          <text x="398" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
+          <text x="398" y="50" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
+          <text x="398" y="69" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
+
+          <!-- Lower branch: 3-way valve -> Boiler -->
+          <path d="M146 104 L146 129 L194 129" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerActive ? "flow-line" : ""}" />
+          <rect x="194" y="96" width="118" height="66" rx="12" class="sch-box ${boilerActive ? "sch-boiler-on" : ""}" />
+          <text x="253" y="114" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
+          <text x="253" y="135" class="sch-val">${fmtTemp(boilerTemp)}</text>
+          <text x="253" y="152" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
+        </svg>
+      </div>
+    `;
+  }
+
+  _renderCurveEditor(data, lang) {
+    const curve = this._activeCurve();
+    const liveCurve = this._readLiveCurve();
+    const isDirty = CURVE_POINTS.some(
+      (p) => Number(curve[p.key]) !== Number(liveCurve[p.key])
+    );
+    const { airTemp, accTemp } = data;
+    const calcWater = interpolateCurve(airTemp, curve);
+    const curveSelect = this._st("equitherm_curve")?.state || "custom";
+    const pending = this._isPending();
+
+    const coords = CURVE_POINTS.map((p, idx) =>
+      this._svgCoordsForPoint(idx, curve[p.key])
+    );
+    const linePts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const areaPts = `${coords[0].x.toFixed(1)},178 ${linePts} ${coords[coords.length - 1].x.toFixed(1)},178`;
+
+    const yTicks = [20, 30, 40, 50];
+    const opX = airTemp !== null ? this._svgXForOutsideTemp(airTemp) : null;
+    const opTargetY = calcWater !== null ? this._svgYForWaterTemp(calcWater) : null;
+    const opAccY = accTemp !== null ? this._svgYForWaterTemp(accTemp) : null;
+
+    return `
+      <div class="section">
+        <div class="section-head">
+          <div class="section-title">${escapeHtml(t(lang, "curve_title"))}</div>
+          <div class="curve-head-right">
+            <span class="pill pill-soft calc-water-pill">${escapeHtml(t(lang, "curve_target_pill", { t: fmtTemp(calcWater) }))}</span>
+            ${
+              this._entities.equitherm_curve
+                ? `<select class="curve-select" ${pending ? "disabled" : ""}>
+                    ${CURVE_OPTION_KEYS.map(
+                      (o) =>
+                        `<option value="${o.value}" ${curveSelect === o.value ? "selected" : ""}>${escapeHtml(t(lang, o.labelKey))}</option>`
+                    ).join("")}
+                   </select>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <svg viewBox="0 0 460 210" class="curve-svg ${pending ? "is-disabled" : ""}">
+          <defs>
+            <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#f97316" stop-opacity="0.34" />
+              <stop offset="100%" stop-color="#f97316" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+
+          ${yTicks
+            .map((tick) => {
+              const y = this._svgYForWaterTemp(tick);
+              return `
+                <line x1="42" y1="${y}" x2="436" y2="${y}" class="grid-line" />
+                <text x="34" y="${y + 4}" class="axis-lbl axis-y">${tick}°</text>
+              `;
+            })
+            .join("")}
+
+          ${CURVE_POINTS.map((p, idx) => {
+            const c = coords[idx];
+            return `
+              <line x1="${c.x}" y1="18" x2="${c.x}" y2="178" class="grid-line" />
+              <text x="${c.x}" y="198" class="axis-lbl axis-x">${p.label}</text>
+            `;
+          }).join("")}
+
+          <polygon points="${areaPts}" fill="url(#eqGrad)" class="curve-area" />
+          <polyline points="${linePts}" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="curve-line" />
+
+          ${
+            opX !== null
+              ? `<line x1="${opX.toFixed(1)}" y1="18" x2="${opX.toFixed(1)}" y2="178" class="op-guide" />`
+              : ""
+          }
+          ${
+            opX !== null && opAccY !== null
+              ? `<circle cx="${opX.toFixed(1)}" cy="${opAccY.toFixed(1)}" r="5" class="op-actual-dot" />`
+              : ""
+          }
+          ${
+            opX !== null && opTargetY !== null
+              ? `<circle cx="${opX.toFixed(1)}" cy="${opTargetY.toFixed(1)}" r="6" class="op-target-dot" />`
+              : ""
+          }
+
+          ${coords
+            .map(
+              (c, idx) => `
+              <g class="curve-handle" data-idx="${idx}">
+                <circle class="handle-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="18" fill="transparent" />
+                <circle class="handle-dot" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="7" />
+                <text class="handle-val" x="${c.x.toFixed(1)}" y="${(c.y - 12).toFixed(1)}">${curve[CURVE_POINTS[idx].key]}°</text>
+              </g>
+            `
+            )
+            .join("")}
+        </svg>
+
+        <div class="curve-points-grid">
+          ${CURVE_POINTS.map(
+            (p) => `
+            <div class="pt-box">
+              <div class="pt-lbl">${p.label}</div>
+              <div class="pt-ctrl">
+                <button class="mini-btn" data-action="curve-step" data-key="${p.key}" data-delta="-1" ${pending ? "disabled" : ""}>−</button>
+                <span class="pt-val">${curve[p.key]}°</span>
+                <button class="mini-btn" data-action="curve-step" data-key="${p.key}" data-delta="1" ${pending ? "disabled" : ""}>+</button>
+              </div>
+            </div>
+          `
+          ).join("")}
+        </div>
+
+        ${
+          isDirty
+            ? `
+            <div class="save-bar">
+              <span>${escapeHtml(t(lang, "curve_unsaved"))}</span>
+              <div class="save-actions">
+                <button class="btn btn-ghost" data-action="curve-reset">${escapeHtml(t(lang, "cancel"))}</button>
+                <button class="btn btn-primary" data-action="curve-save" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "save_curve"))}</button>
+              </div>
+            </div>
+          `
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  _renderHistoryChart(isEquitherm, lang) {
+    const history = this._historyData || {};
+    const visibleMeta = this._visibleSeriesMeta(isEquitherm);
+    const now = Date.now();
+    const minT = now - 24 * 3600 * 1000;
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const meta of visibleMeta) {
+      if (this._hiddenSeries.has(meta.role)) continue;
+      for (const pt of history[meta.role] || []) {
+        if (pt.v < minV) minV = pt.v;
+        if (pt.v > maxV) maxV = pt.v;
+      }
+    }
+    if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
+      minV = 0;
+      maxV = 50;
+    } else if (maxV - minV < 6) {
+      minV = Math.floor(minV - 3);
+      maxV = Math.ceil(maxV + 3);
+    } else {
+      minV = Math.floor(minV - 2);
+      maxV = Math.ceil(maxV + 2);
+    }
+
+    const left = 38;
+    const right = 446;
+    const top = 12;
+    const bottom = 136;
+
+    const mapX = (ts) => left + ((ts - minT) / (now - minT)) * (right - left);
+    const mapY = (v) => bottom - ((v - minV) / (maxV - minV)) * (bottom - top);
+
+    const yGrid = [minV, Math.round((minV + maxV) / 2), maxV];
+    const timeLabels = [-24, -18, -12, -6, 0].map((h) => {
+      const ts = now + h * 3600 * 1000;
+      const lbl =
+        h === 0
+          ? t(lang, "now")
+          : new Date(ts).toLocaleTimeString(lang === "cs" ? "cs-CZ" : "en-GB", {
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+      return { x: mapX(ts), lbl };
+    });
+
+    const paths = visibleMeta
+      .map((meta) => {
+        if (this._hiddenSeries.has(meta.role)) return "";
+        const pts = history[meta.role];
+        if (!pts || pts.length < 2) return "";
+        const poly = pts
+          .map((p) => `${mapX(p.t).toFixed(1)},${mapY(p.v).toFixed(1)}`)
+          .join(" ");
+        return `<polyline points="${poly}" fill="none" stroke="${meta.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
+      })
+      .join("");
+
+    return `
+      <div class="section">
+        <div class="section-head">
+          <div class="section-title">${escapeHtml(t(lang, "history_title"))}</div>
+          <button class="icon-btn" title="${escapeHtml(t(lang, "refresh"))}" data-action="refresh-history">↻</button>
+        </div>
+
+        <div class="legend-row">
+          ${visibleMeta
+            .filter((m) => this._entities[m.role])
+            .map((m) => {
+              const hidden = this._hiddenSeries.has(m.role);
+              return `
+                <button class="legend-chip ${hidden ? "is-hidden" : ""}" data-action="toggle-series" data-role="${m.role}">
+                  <span class="dot" style="background:${m.color}"></span>
+                  ${escapeHtml(t(lang, m.labelKey))}
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+
+        <div class="history-tooltip" style="display:none"></div>
+
+        <svg viewBox="0 0 460 156" class="history-svg">
+          ${yGrid
+            .map((val) => {
+              const y = mapY(val);
+              return `
+                <line x1="${left}" y1="${y}" x2="${right}" y2="${y}" class="grid-line" />
+                <text x="32" y="${y + 4}" class="axis-lbl axis-y">${val}°</text>
+              `;
+            })
+            .join("")}
+          ${timeLabels
+            .map(
+              (tl) => `<text x="${tl.x.toFixed(1)}" y="151" class="axis-lbl axis-x">${escapeHtml(tl.lbl)}</text>`
+            )
+            .join("")}
+          ${paths}
+          <line x1="0" y1="${top}" x2="0" y2="${bottom}" class="crosshair-line" opacity="0" />
+        </svg>
+      </div>
+    `;
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    const lang = getLang(this._hass);
+    const climate = this._st("climate");
+
+    if (!this._hass || !climate) {
+      this.shadowRoot.innerHTML = `
+        <ha-card>
+          <div class="empty-state">
+            ${escapeHtml(t(lang, "no_entity"))}
+          </div>
+        </ha-card>
+        <style>${this._styles()}</style>
+      `;
+      return;
+    }
+
+    const title = this._config.title || climate.attributes?.friendly_name || "TnG-Air";
+    const pending = this._isPending();
+    const airTemp = numVal(this._st("air_temp"));
+    const roomTemp = numVal(this._st("room_temp")) ?? climate.attributes?.current_temperature ?? null;
+    const targetTemp = climate.attributes?.temperature ?? null;
+    const waterTemp = numVal(this._st("water_temp"));
+    const boilerTemp = numVal(this._st("boiler_temp"));
+    const accTemp = numVal(this._st("acc_temp"));
+    const eqTargetWater = numVal(this._st("eq_target"));
+
+    const heatingActive =
+      this._st("heating_on_bin")?.state === "on" ||
+      climate.attributes?.hvac_action === "heating";
+    const boilerActive = this._st("boiler_on_bin")?.state === "on";
+    const heatingSwOn = this._st("heating_sw")?.state === "on" || climate.state !== "off";
+    const boilerSwOn = this._st("boiler_sw")?.state === "on";
+    const poolSwOn = this._st("pool_sw")?.state === "on";
+    const boilerBoostOn = this._st("boiler_boost")?.state === "on";
+    const isEquitherm = this._isEquitherm();
+
+    const waterSetpoint = numVal(this._st("water_setpoint"));
+    const boilerSetpoint = numVal(this._st("boiler_setpoint"));
+    const poolSetpoint = numVal(this._st("pool_setpoint"));
+    const vacationTemp = numVal(this._st("vacation_temp")) ?? climate.attributes?.vacation_temperature ?? 16;
+    const presetMode = climate.attributes?.preset_mode || "standard";
+    const isVacation = presetMode === "vacation" || this._st("vacation_sw")?.state === "on";
+    const lastDataIso = this._st("last_data")?.state;
+
+    let statusText = t(lang, "status_idle");
+    let statusClass = "status-idle";
+    if (isVacation) {
+      statusText = t(lang, "status_vacation");
+      statusClass = "status-vacation";
+    } else if (!heatingSwOn && !boilerActive) {
+      statusText = t(lang, "status_off");
+      statusClass = "status-off";
+    } else if (heatingActive && boilerActive) {
+      statusText = t(lang, "status_heat_boiler");
+      statusClass = "status-heat";
+    } else if (heatingActive) {
+      statusText = t(lang, "status_heat");
+      statusClass = "status-heat";
+    } else if (boilerActive) {
+      statusText = t(lang, "status_boiler");
+      statusClass = "status-boiler";
+    }
+
+    const schematicData = {
+      airTemp,
+      roomTemp,
+      targetTemp,
+      waterTemp,
+      waterSetpoint,
+      eqTargetWater,
+      boilerTemp,
+      boilerSetpoint,
+      accTemp,
+      heatingActive,
+      boilerActive,
+      isEquitherm,
+    };
+
+    const onOff = (flag) => t(lang, flag ? "on" : "off");
+
+    this.shadowRoot.innerHTML = `
+      <ha-card>
+        <div class="card-root">
+          <div class="header">
+            <div class="header-left">
+              <div class="title">${escapeHtml(title)}</div>
+              ${lastDataIso ? `<div class="subtitle">${escapeHtml(t(lang, "data_prefix"))} ${escapeHtml(formatRelativeTime(lastDataIso, lang))}</div>` : ""}
+            </div>
+            <div class="status-pill ${statusClass}">${escapeHtml(statusText)}</div>
+          </div>
+
+          ${
+            pending
+              ? `<div class="pending-banner">${escapeHtml(t(lang, "pending_banner"))}</div>`
+              : ""
+          }
+          ${this._toastMsg ? `<div class="toast-banner">${escapeHtml(this._toastMsg)}</div>` : ""}
+
+          ${this._config.show_schematic ? this._renderSchematic(schematicData, lang) : ""}
+
+          <div class="thermostat-bar ${pending ? "is-disabled" : ""}">
+            <div class="thermo-room">
+              <span class="thermo-lbl">${escapeHtml(t(lang, "room"))}</span>
+              <span class="thermo-cur">${fmtTemp(roomTemp)}</span>
+            </div>
+            <div class="thermo-target">
+              <button class="round-btn" data-action="temp-step" data-delta="-0.5" ${pending ? "disabled" : ""}>−</button>
+              <div class="target-readout">
+                <span class="thermo-lbl">${escapeHtml(t(lang, "target"))}</span>
+                <span class="target-val">${fmtTemp(targetTemp)}</span>
+              </div>
+              <button class="round-btn" data-action="temp-step" data-delta="0.5" ${pending ? "disabled" : ""}>+</button>
+            </div>
+            <button class="power-btn ${heatingSwOn ? "is-on" : ""}" data-action="toggle-hvac" ${pending ? "disabled" : ""} title="${escapeHtml(t(lang, "toggle_heating"))}" aria-label="${escapeHtml(t(lang, "toggle_heating"))}">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v8" />
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="presets-row ${pending ? "is-disabled" : ""}">
+            ${PRESET_KEYS.map(
+              (p) => `
+              <button class="preset-btn ${presetMode === p.key ? "is-active" : ""} ${p.key === "vacation" && isVacation ? "is-vacation" : ""}" data-action="set-preset" data-preset="${p.key}" ${pending ? "disabled" : ""}>
+                ${p.key === "vacation" ? "✈ " : ""}${escapeHtml(t(lang, p.labelKey))}
+              </button>
+            `
+            ).join("")}
+          </div>
+
+          ${
+            isVacation
+              ? `
+              <div class="vacation-box">
+                <div>
+                  <div class="vac-title">${escapeHtml(t(lang, "vac_active"))}</div>
+                  <div class="vac-sub">${escapeHtml(t(lang, "vac_sub", { t: vacationTemp.toFixed(1) }))}</div>
+                </div>
+                <div class="vac-controls">
+                  <button class="mini-btn" data-action="vacation-temp-step" data-delta="-0.5" ${pending ? "disabled" : ""}>−</button>
+                  <span class="vac-temp">${vacationTemp.toFixed(1)}°</span>
+                  <button class="mini-btn" data-action="vacation-temp-step" data-delta="0.5" ${pending ? "disabled" : ""}>+</button>
+                  <button class="btn btn-primary" data-action="set-preset" data-preset="standard" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "vac_end"))}</button>
+                </div>
+              </div>
+            `
+              : ""
+          }
+
+          <div class="chips-grid ${pending ? "is-disabled" : ""}">
+            ${
+              this._entities.heating_sw
+                ? `<button class="chip ${heatingSwOn ? "chip-heat" : ""}" data-action="toggle-switch" data-role="heating_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "heating_label"))}: ${escapeHtml(onOff(heatingSwOn))}</button>`
+                : ""
+            }
+            ${
+              this._entities.boiler_sw
+                ? `<div class="chip-group">
+                    <button class="chip ${boilerSwOn ? "chip-boiler" : ""}" data-action="toggle-switch" data-role="boiler_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "boiler_label"))}: ${escapeHtml(onOff(boilerSwOn))}</button>
+                    ${
+                      boilerSetpoint !== null
+                        ? `<div class="chip-stepper">
+                            <button class="mini-btn" data-action="number-step" data-role="boiler_setpoint" data-delta="-1" ${pending ? "disabled" : ""}>−</button>
+                            <span>${boilerSetpoint}°</span>
+                            <button class="mini-btn" data-action="number-step" data-role="boiler_setpoint" data-delta="1" ${pending ? "disabled" : ""}>+</button>
+                          </div>`
+                        : ""
+                    }
+                   </div>`
+                : ""
+            }
+            ${
+              this._entities.boiler_boost
+                ? `<button class="chip ${boilerBoostOn ? "chip-warn" : ""}" data-action="toggle-switch" data-role="boiler_boost" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "boiler_boost"))}: ${escapeHtml(onOff(boilerBoostOn))}</button>`
+                : ""
+            }
+            ${
+              this._entities.heating_mode
+                ? `<button class="chip ${isEquitherm ? "chip-eq" : ""}" data-action="toggle-equitherm" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "mode_label"))}: ${escapeHtml(t(lang, isEquitherm ? "mode_eq" : "mode_const"))}</button>`
+                : ""
+            }
+            ${
+              this._config.show_pool && this._entities.pool_sw
+                ? `<div class="chip-group">
+                    <button class="chip ${poolSwOn ? "chip-boiler" : ""}" data-action="toggle-switch" data-role="pool_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "pool_label"))}: ${escapeHtml(onOff(poolSwOn))}</button>
+                    ${
+                      poolSetpoint !== null
+                        ? `<div class="chip-stepper">
+                            <button class="mini-btn" data-action="number-step" data-role="pool_setpoint" data-delta="-1" ${pending ? "disabled" : ""}>−</button>
+                            <span>${poolSetpoint}°</span>
+                            <button class="mini-btn" data-action="number-step" data-role="pool_setpoint" data-delta="1" ${pending ? "disabled" : ""}>+</button>
+                          </div>`
+                        : ""
+                    }
+                   </div>`
+                : ""
+            }
+          </div>
+
+          ${
+            !isEquitherm && waterSetpoint !== null
+              ? `
+              <div class="const-water-box ${pending ? "is-disabled" : ""}">
+                <div class="const-head">
+                  <span>${escapeHtml(t(lang, "const_water_title"))}</span>
+                  <strong>${waterSetpoint} °C</strong>
+                </div>
+                <input class="const-water-slider" type="range" min="15" max="55" step="1" value="${waterSetpoint}" ${pending ? "disabled" : ""} />
+              </div>
+            `
+              : ""
+          }
+
+          ${this._config.show_curve ? this._renderCurveEditor(schematicData, lang) : ""}
+          ${this._config.show_chart ? this._renderHistoryChart(isEquitherm, lang) : ""}
+        </div>
+      </ha-card>
+      <style>${this._styles()}</style>
+    `;
+
+    this._bindEvents();
+  }
+
+  _styles() {
+    return `
+      :host {
+        display: block;
+      }
+      .card-root {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        color: var(--primary-text-color);
+        font-family: var(--paper-font-body1_-_font-family, inherit);
+      }
+      .empty-state {
+        padding: 20px;
+        text-align: center;
+        color: var(--secondary-text-color);
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .title {
+        font-size: 1.15rem;
+        font-weight: 600;
+        line-height: 1.2;
+      }
+      .subtitle {
+        font-size: 0.78rem;
+        color: var(--secondary-text-color);
+        margin-top: 2px;
+      }
+      .status-pill {
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .status-heat { background: rgba(249, 115, 22, 0.18); color: #f97316; }
+      .status-boiler { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+      .status-vacation { background: rgba(168, 85, 247, 0.2); color: #a855f7; }
+      .status-idle { background: var(--secondary-background-color, rgba(148, 163, 184, 0.15)); color: var(--secondary-text-color); }
+      .status-off { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+
+      .pending-banner {
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(245, 158, 11, 0.16);
+        border: 1px solid rgba(245, 158, 11, 0.4);
+        color: #f59e0b;
+        font-size: 0.84rem;
+        font-weight: 500;
+        animation: pulseOpacity 1.8s ease-in-out infinite;
+      }
+      .toast-banner {
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.16);
+        border: 1px solid rgba(239, 68, 68, 0.4);
+        color: #ef4444;
+        font-size: 0.84rem;
+      }
+      .is-disabled { opacity: 0.6; }
+
+      .schematic-wrap {
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.08));
+        border-radius: 14px;
+        padding: 8px;
+      }
+      .schematic-svg { width: 100%; height: auto; display: block; }
+      .sch-box {
+        fill: var(--card-background-color, #1e293b);
+        stroke: var(--divider-color, rgba(148, 163, 184, 0.28));
+        stroke-width: 1.5;
+      }
+      .sch-heat-on { stroke: #f97316; }
+      .sch-boiler-on { stroke: #38bdf8; }
+      .sch-active { stroke: #22c55e; }
+      .sch-fan-ring { fill: none; stroke: var(--divider-color, rgba(148, 163, 184, 0.3)); stroke-width: 1.5; }
+      .sch-fan { color: var(--secondary-text-color); }
+      .sch-fan.spinning { color: #22c55e; animation: spinFan 2.4s linear infinite; }
+      .flow-line { stroke-dasharray: 6 5; animation: flowDash 1s linear infinite; }
+      .sch-lbl { font-size: 9px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.04em; }
+      .sch-val { font-size: 13px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
+      .sch-val-lg { font-size: 16px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
+      .sch-sub { font-size: 9.5px; fill: var(--secondary-text-color); text-anchor: middle; }
+      .sch-valve { stroke: var(--divider-color, rgba(148, 163, 184, 0.45)); }
+      .sch-valve-lbl { font-size: 7.5px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.03em; }
+
+      .thermostat-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.08));
+        border-radius: 14px;
+        padding: 10px 14px;
+      }
+      .thermo-room { display: flex; flex-direction: column; }
+      .thermo-lbl { font-size: 0.72rem; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
+      .thermo-cur { font-size: 1.1rem; font-weight: 600; }
+      .thermo-target { display: flex; align-items: center; gap: 12px; }
+      .target-readout { display: flex; flex-direction: column; align-items: center; min-width: 68px; }
+      .target-val { font-size: 1.35rem; font-weight: 700; }
+      .round-btn {
+        width: 34px; height: 34px; border-radius: 50%;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.35));
+        background: var(--card-background-color, transparent);
+        color: var(--primary-text-color);
+        font-size: 1.15rem; cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        flex-shrink: 0; padding: 0; box-sizing: border-box;
+      }
+      .power-btn {
+        width: 38px; height: 38px; border-radius: 12px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.35));
+        background: var(--card-background-color, transparent);
+        color: var(--secondary-text-color);
+        cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        flex-shrink: 0; padding: 0; box-sizing: border-box;
+      }
+      .power-btn.is-on {
+        background: rgba(249, 115, 22, 0.2);
+        border-color: #f97316;
+        color: #f97316;
+      }
+
+      .presets-row {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+      }
+      .preset-btn {
+        padding: 8px 6px;
+        border-radius: 10px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.25));
+        background: transparent;
+        color: var(--primary-text-color);
+        font-size: 0.82rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .preset-btn.is-active {
+        background: var(--primary-color, #03a9f4);
+        border-color: var(--primary-color, #03a9f4);
+        color: #fff;
+      }
+      .preset-btn.is-vacation.is-active {
+        background: #9333ea;
+        border-color: #9333ea;
+      }
+
+      .vacation-box {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(168, 85, 247, 0.14);
+        border: 1px solid rgba(168, 85, 247, 0.38);
+      }
+      .vac-title { font-weight: 600; font-size: 0.9rem; color: #c084fc; }
+      .vac-sub { font-size: 0.78rem; color: var(--secondary-text-color); }
+      .vac-controls { display: flex; align-items: center; gap: 8px; }
+      .vac-temp { font-weight: 700; min-width: 44px; text-align: center; }
+
+      .chips-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .chip-group { display: inline-flex; align-items: center; gap: 4px; }
+      .chip {
+        padding: 6px 11px;
+        border-radius: 999px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.3));
+        background: transparent;
+        color: var(--primary-text-color);
+        font-size: 0.8rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .chip-heat { background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.5); color: #f97316; }
+      .chip-boiler { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.5); color: #38bdf8; }
+      .chip-warn { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.5); color: #f59e0b; }
+      .chip-eq { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #22c55e; }
+      .chip-stepper {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.12));
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+
+      .const-water-box {
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.08));
+      }
+      .const-head { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 6px; }
+      .const-water-slider { width: 100%; accent-color: #f97316; }
+
+      .section {
+        border-top: 1px solid var(--divider-color, rgba(148, 163, 184, 0.18));
+        padding-top: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .section-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .section-title { font-size: 0.95rem; font-weight: 600; }
+      .curve-head-right { display: flex; align-items: center; gap: 8px; }
+      .pill-soft {
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        background: rgba(249, 115, 22, 0.15);
+        color: #f97316;
+      }
+      .curve-select {
+        padding: 4px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.35));
+        background: var(--card-background-color, transparent);
+        color: var(--primary-text-color);
+        font-size: 0.8rem;
+      }
+
+      .curve-svg, .history-svg { width: 100%; height: auto; display: block; touch-action: none; }
+      .grid-line { stroke: var(--divider-color, rgba(148, 163, 184, 0.2)); stroke-width: 1; }
+      .axis-lbl { font-size: 10px; fill: var(--secondary-text-color); }
+      .axis-y { text-anchor: end; }
+      .axis-x { text-anchor: middle; }
+      .curve-handle { cursor: ns-resize; }
+      .handle-dot { fill: #f97316; stroke: #fff; stroke-width: 2; }
+      .handle-val { font-size: 10.5px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
+      .op-guide { stroke: #38bdf8; stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.7; }
+      .op-target-dot { fill: #38bdf8; stroke: #fff; stroke-width: 2; }
+      .op-actual-dot { fill: none; stroke: #22c55e; stroke-width: 2; }
+
+      .curve-points-grid {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+      }
+      .pt-box {
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.08));
+        border-radius: 10px;
+        padding: 6px 4px;
+        text-align: center;
+      }
+      .pt-lbl { font-size: 0.72rem; color: var(--secondary-text-color); margin-bottom: 3px; }
+      .pt-ctrl { display: flex; align-items: center; justify-content: center; gap: 4px; }
+      .pt-val { font-size: 0.84rem; font-weight: 700; min-width: 24px; }
+
+      .mini-btn {
+        width: 22px; height: 22px; border-radius: 6px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.3));
+        background: var(--card-background-color, transparent);
+        color: var(--primary-text-color);
+        font-size: 0.9rem; line-height: 1; cursor: pointer;
+        padding: 0;
+      }
+      .save-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(249, 115, 22, 0.14);
+        border: 1px solid rgba(249, 115, 22, 0.4);
+        font-size: 0.84rem;
+        font-weight: 500;
+      }
+      .save-actions { display: flex; gap: 8px; }
+      .btn {
+        padding: 6px 12px;
+        border-radius: 8px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+      }
+      .btn-primary { background: #f97316; color: #fff; }
+      .btn-ghost { background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.35)); }
+
+      .icon-btn {
+        background: transparent;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.3));
+        color: var(--primary-text-color);
+        border-radius: 8px;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      .legend-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .legend-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.28));
+        background: transparent;
+        color: var(--primary-text-color);
+        font-size: 0.76rem;
+        cursor: pointer;
+      }
+      .legend-chip.is-hidden { opacity: 0.4; }
+      .legend-chip .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+      .crosshair-line { stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 3 3; }
+      .history-tooltip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.76rem;
+        padding: 5px 8px;
+        border-radius: 8px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.12));
+      }
+      .tt-time { font-weight: 700; }
+
+      @media (max-width: 440px) {
+        .curve-points-grid { grid-template-columns: repeat(3, 1fr); }
+        .presets-row { grid-template-columns: repeat(2, 1fr); }
+        .thermostat-bar { padding: 10px; gap: 6px; }
+        .thermo-target { gap: 8px; }
+        .target-readout { min-width: 58px; }
+        .target-val { font-size: 1.15rem; }
+        .thermo-cur { font-size: 0.98rem; }
+        .round-btn { width: 30px; height: 30px; }
+        .power-btn { width: 36px; height: 36px; }
+      }
+      @keyframes spinFan {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes flowDash {
+        from { stroke-dashoffset: 22; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes pulseOpacity {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.65; }
+      }
+    `;
+  }
+}
+
+class TngAirHeatPumpCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._rendered = false;
+    this._lastEditorKey = "";
+  }
+
+  _climateOptions() {
+    return Object.keys(this._hass?.states || {})
+      .filter((eid) => eid.startsWith("climate."))
+      .sort();
+  }
+
+  _editorKey() {
+    return `${getLang(this._hass)}|${this._climateOptions().join(",")}`;
+  }
+
+  setConfig(config) {
+    this._config = {
+      show_schematic: true,
+      show_curve: true,
+      show_chart: true,
+      show_pool: false,
+      ...config,
+    };
+    this._rendered = false;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const activeTag = this.shadowRoot?.activeElement?.tagName;
+    if (activeTag === "INPUT" || activeTag === "SELECT") {
+      return;
+    }
+    const key = this._editorKey();
+    if (this._rendered && key === this._lastEditorKey) {
+      return;
+    }
+    this._render();
+  }
+
+  _emit(updated) {
+    this._config = { ...this._config, ...updated };
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: this._config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    const lang = getLang(this._hass);
+    const climateOptions = this._climateOptions();
+    this._rendered = true;
+    this._lastEditorKey = this._editorKey();
+
+    this.shadowRoot.innerHTML = `
+      <div class="editor">
+        <label>
+          <span>${escapeHtml(t(lang, "ed_title"))}</span>
+          <input type="text" data-key="title" value="${escapeHtml(this._config.title || "")}" placeholder="${escapeHtml(t(lang, "ed_title_ph"))}" />
+        </label>
+        <label>
+          <span>${escapeHtml(t(lang, "ed_entity"))}</span>
+          <select data-key="entity">
+            <option value="">${escapeHtml(t(lang, "ed_auto"))}</option>
+            ${climateOptions
+              .map(
+                (eid) =>
+                  `<option value="${escapeHtml(eid)}" ${this._config.entity === eid ? "selected" : ""}>${escapeHtml(eid)}</option>`
+              )
+              .join("")}
+          </select>
+        </label>
+        <label class="chk">
+          <input type="checkbox" data-key="show_schematic" ${this._config.show_schematic !== false ? "checked" : ""} />
+          <span>${escapeHtml(t(lang, "ed_schematic"))}</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" data-key="show_curve" ${this._config.show_curve !== false ? "checked" : ""} />
+          <span>${escapeHtml(t(lang, "ed_curve"))}</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" data-key="show_chart" ${this._config.show_chart !== false ? "checked" : ""} />
+          <span>${escapeHtml(t(lang, "ed_chart"))}</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" data-key="show_pool" ${this._config.show_pool ? "checked" : ""} />
+          <span>${escapeHtml(t(lang, "ed_pool"))}</span>
+        </label>
+      </div>
+      <style>
+        .editor { display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
+        label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+        label.chk { flex-direction: row; align-items: center; gap: 8px; }
+        input[type="text"], select {
+          padding: 8px; border-radius: 8px;
+          border: 1px solid var(--divider-color, #64748b);
+          background: var(--card-background-color, transparent);
+          color: var(--primary-text-color);
+        }
+      </style>
+    `;
+
+    this.shadowRoot.querySelectorAll("input, select").forEach((el) => {
+      el.addEventListener("change", (ev) => {
+        const key = el.dataset.key;
+        if (el.type === "checkbox") {
+          this._emit({ [key]: el.checked });
+        } else {
+          const val = ev.target.value.trim();
+          this._emit({ [key]: val || undefined });
+        }
+      });
+    });
+  }
+}
+
+if (!customElements.get("tngair-heatpump-card")) {
+  customElements.define("tngair-heatpump-card", TngAirHeatPumpCard);
+}
+if (!customElements.get("tngair-heatpump-card-editor")) {
+  customElements.define("tngair-heatpump-card-editor", TngAirHeatPumpCardEditor);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "tngair-heatpump-card")) {
+  const isCs = getLang(null) === "cs";
+  window.customCards.push({
+    type: "tngair-heatpump-card",
+    name: isCs ? "TnG-Air Tepelné čerpadlo" : "TnG-Air Heat Pump",
+    description: isCs
+      ? "Schéma tepelného čerpadla, ovládání termostatu a režimu Dovolená, interaktivní ekvitermní křivka a 24h graf."
+      : "Heat pump schematic, thermostat & Vacation mode controls, interactive equitherm curve, and 24h chart.",
+    preview: true,
+  });
+}

@@ -221,6 +221,22 @@ class ThermostatSettings:
             body[name] = (hours + [False] * 24)[:24]
         return body
 
+    def is_day_period(self, dt: datetime) -> bool:
+        """Return True if ``dt`` falls into a scheduled day hour (or schedule is off)."""
+        if not self.day_night_enabled:
+            return True
+        day_idx = dt.weekday()
+        hour = dt.hour
+        if 0 <= day_idx < len(self.weekly) and 0 <= hour < len(self.weekly[day_idx]):
+            return bool(self.weekly[day_idx][hour])
+        return True
+
+    def active_target_temperature(self, dt: datetime) -> float | None:
+        """Return the effective setpoint (day or night) for ``dt``."""
+        if not self.day_night_enabled:
+            return self.day_temperature
+        return self.day_temperature if self.is_day_period(dt) else self.night_temperature
+
 
 # --- Heat pump basic settings (heating / boiler / pool) -------------------
 
@@ -240,6 +256,41 @@ EQUITHERM_KEYS = (
     "HeatTempEqCustom_M10",
     "HeatTempEqCustom_M20",
 )
+
+# Equitherm curve points: (outside_temp_c, short_key, full_body_key).
+EQUITHERM_POINTS: tuple[tuple[float, str, str], ...] = (
+    (20.0, "P20", "HeatTempEqCustom_P20"),
+    (10.0, "P10", "HeatTempEqCustom_P10"),
+    (0.0, "P0", "HeatTempEqCustom_P0"),
+    (-10.0, "M10", "HeatTempEqCustom_M10"),
+    (-20.0, "M20", "HeatTempEqCustom_M20"),
+)
+
+
+def interpolate_equitherm(
+    air_temp: float | None, curve: dict[str, float]
+) -> float | None:
+    """Linearly interpolate target heating water temp from a 5-point equitherm curve."""
+    if air_temp is None or not curve:
+        return None
+    points = sorted(
+        (outside, float(curve[short]))
+        for outside, short, _ in EQUITHERM_POINTS
+        if curve.get(short) is not None
+    )
+    if not points:
+        return None
+    if air_temp <= points[0][0]:
+        return round(points[0][1], 1)
+    if air_temp >= points[-1][0]:
+        return round(points[-1][1], 1)
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x0 <= air_temp <= x1:
+            if x1 == x0:
+                return round(y0, 1)
+            ratio = (air_temp - x0) / (x1 - x0)
+            return round(y0 + ratio * (y1 - y0), 1)
+    return None
 
 
 @dataclass
@@ -272,8 +323,24 @@ class BasicSettings:
         return self.body.get("HeatSet", {}).get("HeatingMode")
 
     @property
+    def equit_curve(self) -> int | None:
+        return self.body.get("HeatSet", {}).get("EquitCurve")
+
+    @property
+    def heating_boost(self) -> bool:
+        return bool(self.body.get("HeatSet", {}).get("Boost"))
+
+    @property
+    def emergency_mode(self) -> bool:
+        return bool(self.body.get("HeatSet", {}).get("EmergencyMode"))
+
+    @property
     def boiler_on(self) -> bool:
         return bool(self.body.get("BoilerSet", {}).get("Boiler"))
+
+    @property
+    def boiler_boost(self) -> bool:
+        return bool(self.body.get("BoilerSet", {}).get("Boost"))
 
     @property
     def boiler_temp(self) -> float | None:
@@ -284,8 +351,25 @@ class BasicSettings:
         return bool(self.body.get("PoolSet", {}).get("Pool"))
 
     @property
+    def pool_boost(self) -> bool:
+        return bool(self.body.get("PoolSet", {}).get("Boost"))
+
+    @property
     def pool_temp(self) -> float | None:
         return self.body.get("PoolTemp")
+
+    @property
+    def acc_secure(self) -> bool:
+        return bool(self.body.get("AccSecure"))
+
+    @property
+    def equitherm_curve(self) -> dict[str, float]:
+        """Return the 5 custom equitherm curve points keyed by P20..M20."""
+        return {
+            short: self.body[full]
+            for _, short, full in EQUITHERM_POINTS
+            if self.body.get(full) is not None
+        }
 
     @classmethod
     def from_body(
@@ -364,10 +448,21 @@ class BasicSettings:
         heating_on: bool | None = None,
         heating_temp_const: float | None = None,
         heating_mode: int | None = None,
+        equit_curve: int | None = None,
+        heating_boost: bool | None = None,
+        emergency_mode: bool | None = None,
         boiler_on: bool | None = None,
+        boiler_boost: bool | None = None,
         boiler_temp: float | None = None,
         pool_on: bool | None = None,
+        pool_boost: bool | None = None,
         pool_temp: float | None = None,
+        acc_secure: bool | None = None,
+        equitherm_p20: float | None = None,
+        equitherm_p10: float | None = None,
+        equitherm_p0: float | None = None,
+        equitherm_m10: float | None = None,
+        equitherm_m20: float | None = None,
     ) -> dict[str, Any]:
         """Return a deep copy of the config with only the given fields changed."""
         import copy
@@ -377,14 +472,35 @@ class BasicSettings:
             out.setdefault("HeatSet", {})["Heat"] = heating_on
         if heating_mode is not None:
             out.setdefault("HeatSet", {})["HeatingMode"] = heating_mode
+        if equit_curve is not None:
+            out.setdefault("HeatSet", {})["EquitCurve"] = equit_curve
+        if heating_boost is not None:
+            out.setdefault("HeatSet", {})["Boost"] = heating_boost
+        if emergency_mode is not None:
+            out.setdefault("HeatSet", {})["EmergencyMode"] = emergency_mode
         if heating_temp_const is not None:
             out["HeatTemp_Const"] = heating_temp_const
+        for key, value in (
+            ("HeatTempEqCustom_P20", equitherm_p20),
+            ("HeatTempEqCustom_P10", equitherm_p10),
+            ("HeatTempEqCustom_P0", equitherm_p0),
+            ("HeatTempEqCustom_M10", equitherm_m10),
+            ("HeatTempEqCustom_M20", equitherm_m20),
+        ):
+            if value is not None:
+                out[key] = value
         if boiler_on is not None:
             out.setdefault("BoilerSet", {})["Boiler"] = boiler_on
+        if boiler_boost is not None:
+            out.setdefault("BoilerSet", {})["Boost"] = boiler_boost
         if boiler_temp is not None:
             out["BoilerTemp"] = boiler_temp
         if pool_on is not None:
             out.setdefault("PoolSet", {})["Pool"] = pool_on
+        if pool_boost is not None:
+            out.setdefault("PoolSet", {})["Boost"] = pool_boost
         if pool_temp is not None:
             out["PoolTemp"] = pool_temp
+        if acc_secure is not None:
+            out["AccSecure"] = acc_secure
         return out
