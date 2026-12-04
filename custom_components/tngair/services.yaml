@@ -1,0 +1,230 @@
+set_equitherm_curve:
+  name: Nastavit ekvitermní křivku
+  description: Zapíše všechny zadané body ekvitermní křivky (a volitelně režim/křivku) v jediném požadavku.
+  fields:
+    device_id:
+      name: Zařízení
+      description: Tepelné čerpadlo (volitelné, pokud máte jen jedno).
+      selector:
+        device:
+          integration: tngair
+    heat_pump_hash:
+      name: Hash čerpadla
+      description: Alternativní identifikátor čerpadla (používá se např. z vlastní karty).
+      selector:
+        text:
+    p20:
+      name: "Teplota vody při +20 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    p10:
+      name: "Teplota vody při +10 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    p0:
+      name: "Teplota vody při 0 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    m10:
+      name: "Teplota vody při -10 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    m20:
+      name: "Teplota vody při -20 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    heating_mode:
+      name: Režim vytápění
+      selector:
+        select:
+          options:
+            - label: Konstantní teplota
+              value: constant
+            - label: Ekviterm
+              value: equitherm
+    equit_curve:
+      name: Ekvitermní křivka
+      selector:
+        select:
+          options:
+            - label: Křivka 1
+              value: curve_1
+            - label: Křivka 2
+              value: curve_2
+            - label: Křivka 3
+              value: curve_3
+            - label: Křivka 4
+              value: curve_4
+            - label: Křivka 5
+              value: curve_5
+            - label: Vlastní
+              value: custom
+    force:
+      name: Vynutit zápis
+      description: Obejít ochranu čekání na potvrzení předchozí změny (pouze pro pokročilé použití).
+      default: false
+      selector:
+        boolean:
+
+update_settings:
+  name: Hromadně upravit nastavení čerpadla
+  description: Zapíše více parametrů tepelného čerpadla najednou v jednom read-modify-write požadavku.
+  fields:
+    device_id:
+      name: Zařízení
+      description: Tepelné čerpadlo (volitelné, pokud máte jen jedno).
+      selector:
+        device:
+          integration: tngair
+    heat_pump_hash:
+      name: Hash čerpadla
+      selector:
+        text:
+    heating_on:
+      name: Vytápění domu
+      selector:
+        boolean:
+    heating_mode:
+      name: Režim vytápění
+      selector:
+        select:
+          options:
+            - label: Konstantní teplota
+              value: constant
+            - label: Ekviterm
+              value: equitherm
+    equit_curve:
+      name: Ekvitermní křivka
+      selector:
+        select:
+          options:
+            - label: Křivka 1
+              value: curve_1
+            - label: Křivka 2
+              value: curve_2
+            - label: Křivka 3
+              value: curve_3
+            - label: Křivka 4
+              value: curve_4
+            - label: Křivka 5
+              value: curve_5
+            - label: Vlastní
+              value: custom
+    heating_temp_const:
+      name: Teplota topné vody (konstantní)
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    heating_boost:
+      name: Boost vytápění
+      selector:
+        boolean:
+    emergency_mode:
+      name: Nouzový režim
+      selector:
+        boolean:
+    boiler_on:
+      name: Ohřev bojleru
+      selector:
+        boolean:
+    boiler_boost:
+      name: Boost bojleru
+      selector:
+        boolean:
+    boiler_temp:
+      name: Teplota bojleru
+      selector:
+        number:
+          min: 18
+          max: 60
+          step: 1
+          unit_of_measurement: "°C"
+    pool_on:
+      name: Ohřev bazénu
+      selector:
+        boolean:
+    pool_boost:
+      name: Boost bazénu
+      selector:
+        boolean:
+    pool_temp:
+      name: Teplota bazénu
+      selector:
+        number:
+          min: 18
+          max: 40
+          step: 1
+          unit_of_measurement: "°C"
+    acc_secure:
+      name: Ochrana akumulace
+      selector:
+        boolean:
+    equitherm_p20:
+      name: "Teplota vody při +20 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    equitherm_p10:
+      name: "Teplota vody při +10 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    equitherm_p0:
+      name: "Teplota vody při 0 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    equitherm_m10:
+      name: "Teplota vody při -10 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    equitherm_m20:
+      name: "Teplota vody při -20 °C"
+      selector:
+        number:
+          min: 15
+          max: 55
+          step: 1
+          unit_of_measurement: "°C"
+    force:
+      name: Vynutit zápis
+      description: Obejít ochranu čekání na potvrzení předchozí změny (pouze pro pokročilé použití).
+      default: false
+      selector:
+        boolean:

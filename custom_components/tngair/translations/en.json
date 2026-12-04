@@ -8,6 +8,22 @@
           "username": "Username",
           "password": "Password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate TnG-Air Smart",
+        "description": "Session for account {username} expired or was rejected. Enter current tngsmart.cz credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Update credentials",
+        "description": "Update your tngsmart.cz portal credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -15,7 +31,9 @@
       "cannot_connect": "Could not connect to tngsmart.cz."
     },
     "abort": {
-      "already_configured": "This account is already configured."
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Re-authentication successful.",
+      "reconfigure_successful": "Credentials updated."
     }
   },
   "entity": {
@@ -34,6 +52,12 @@
       },
       "accumulation_temperature": {
         "name": "Accumulation temperature"
+      },
+      "equitherm_target_water_temp": {
+        "name": "Calculated heating water temperature"
+      },
+      "last_data": {
+        "name": "Last data"
       }
     },
     "binary_sensor": {
@@ -52,7 +76,17 @@
     },
     "climate": {
       "thermostat": {
-        "name": "Thermostat"
+        "name": "Thermostat",
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "standard": "Standard",
+              "vacation": "Vacation",
+              "boost": "Boost",
+              "schedule": "Schedule"
+            }
+          }
+        }
       }
     },
     "switch": {
@@ -64,6 +98,24 @@
       },
       "pool": {
         "name": "Pool heating"
+      },
+      "heating_boost": {
+        "name": "Heating boost"
+      },
+      "boiler_boost": {
+        "name": "Boiler boost"
+      },
+      "emergency_mode": {
+        "name": "Emergency mode"
+      },
+      "day_night_schedule": {
+        "name": "Day/night schedule"
+      },
+      "vacation_mode": {
+        "name": "Vacation mode"
+      },
+      "vacation_boiler_off": {
+        "name": "Turn off boiler during vacation"
       }
     },
     "number": {
@@ -75,6 +127,47 @@
       },
       "pool_temp": {
         "name": "Pool temperature"
+      },
+      "equitherm_p20": {
+        "name": "Equitherm +20 °C"
+      },
+      "equitherm_p10": {
+        "name": "Equitherm +10 °C"
+      },
+      "equitherm_p0": {
+        "name": "Equitherm 0 °C"
+      },
+      "equitherm_m10": {
+        "name": "Equitherm -10 °C"
+      },
+      "equitherm_m20": {
+        "name": "Equitherm -20 °C"
+      },
+      "night_temperature": {
+        "name": "Night temperature"
+      },
+      "vacation_temperature": {
+        "name": "Vacation temperature"
+      }
+    },
+    "select": {
+      "heating_mode": {
+        "name": "Heating mode",
+        "state": {
+          "constant": "Constant temperature",
+          "equitherm": "Equitherm"
+        }
+      },
+      "equitherm_curve": {
+        "name": "Equitherm curve",
+        "state": {
+          "curve_1": "Curve 1",
+          "curve_2": "Curve 2",
+          "curve_3": "Curve 3",
+          "curve_4": "Curve 4",
+          "curve_5": "Curve 5",
+          "custom": "Custom"
+        }
       }
     }
   },
@@ -88,6 +181,20 @@
           "scan_interval": "How often HA queries the tngsmart.cz portal for new values."
         }
       }
+    }
+  },
+  "exceptions": {
+    "settings_pending": {
+      "message": "Previous change has not been confirmed by the heat pump yet. Please wait for confirmation."
+    },
+    "write_failed": {
+      "message": "Could not write change to the heat pump: {error}"
+    },
+    "not_loaded": {
+      "message": "Thermostat settings are not loaded yet."
+    },
+    "pump_not_found": {
+      "message": "Could not find the target TnG-Air heat pump."
     }
   }
 }

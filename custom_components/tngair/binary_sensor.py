@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -112,3 +113,16 @@ class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):
         thermostat_id = snap.raw.get("ThermostatId") if snap else None
         thermostat = data.thermostats.get(thermostat_id) if thermostat_id else None
         return bool(thermostat and thermostat.settings_pending)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose individual basic-settings and thermostat pending flags."""
+        data = self.coordinator.data
+        basic = data.basic_settings.get(self._hp_hash)
+        snap = self.snapshot
+        thermostat_id = snap.raw.get("ThermostatId") if snap else None
+        thermostat = data.thermostats.get(thermostat_id) if thermostat_id else None
+        return {
+            "basic_settings_pending": bool(basic and basic.pending),
+            "thermostat_pending": bool(thermostat and thermostat.settings_pending),
+        }

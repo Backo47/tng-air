@@ -1,25 +1,19 @@
-"""Switch platform for TnG-Air (heating / boiler / pool on-off)."""
+"""Switch platform for TnG-Air (heating, boiler, pool, boosts, schedule, vacation)."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.switch import (
-    SwitchEntity,
-    SwitchEntityDescription,
-)
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
-from .api import BasicSettings, TngAirError, TngAirPendingError
+from .api import BasicSettings, ThermostatSettings
 from .entity import TngAirEntity
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,6 +46,28 @@ SWITCHES: tuple[TngAirSwitchDescription, ...] = (
         value_fn=lambda s: s.pool_on,
         write_key="pool_on",
     ),
+    TngAirSwitchDescription(
+        key="heating_boost",
+        translation_key="heating_boost",
+        icon="mdi:fire",
+        value_fn=lambda s: s.heating_boost,
+        write_key="heating_boost",
+    ),
+    TngAirSwitchDescription(
+        key="boiler_boost",
+        translation_key="boiler_boost",
+        icon="mdi:water-boiler-alert",
+        value_fn=lambda s: s.boiler_boost,
+        write_key="boiler_boost",
+    ),
+    TngAirSwitchDescription(
+        key="emergency_mode",
+        translation_key="emergency_mode",
+        icon="mdi:alert-octagon",
+        entity_category=EntityCategory.CONFIG,
+        value_fn=lambda s: s.emergency_mode,
+        write_key="emergency_mode",
+    ),
 )
 
 
@@ -60,13 +76,22 @@ async def async_setup_entry(
     entry: TngAirConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up on/off switches for every pump whose config could be read."""
+    """Set up on/off switches for every pump."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[SwitchEntity] = [
         TngAirSwitch(coordinator, hp_hash, description)
         for hp_hash in coordinator.data.basic_settings
         for description in SWITCHES
-    )
+    ]
+    for hp_hash, snap in coordinator.data.snapshots.items():
+        thermostat_id = snap.raw.get("ThermostatId")
+        if thermostat_id:
+            entities.append(
+                TngAirDayNightScheduleSwitch(coordinator, hp_hash, thermostat_id)
+            )
+        entities.append(TngAirVacationSwitch(coordinator, hp_hash))
+        entities.append(TngAirVacationBoilerOffSwitch(coordinator, hp_hash))
+    async_add_entities(entities)
 
 
 class TngAirSwitch(TngAirEntity, SwitchEntity):
@@ -105,19 +130,88 @@ class TngAirSwitch(TngAirEntity, SwitchEntity):
         await self._write(False)
 
     async def _write(self, value: bool) -> None:
-        """Read-modify-write the single field this switch owns."""
-        settings = self._settings
-        if settings is None:
-            raise HomeAssistantError("heat pump config not loaded yet")
-        try:
-            await self.coordinator.client.async_set_basic_settings(
-                settings, **{self.entity_description.write_key: value}
-            )
-        except TngAirPendingError as err:
-            raise HomeAssistantError(
-                "Předchozí změna ještě nebyla potvrzena tepelným čerpadlem. "
-                "Vyčkejte na potvrzení."
-            ) from err
-        except TngAirError as err:
-            raise HomeAssistantError(f"could not write setting: {err}") from err
-        await self.coordinator.async_request_refresh()
+        """Fresh read-modify-write the single field this switch owns."""
+        await self.coordinator.async_update_basic_settings(
+            self._hp_hash, **{self.entity_description.write_key: value}
+        )
+
+
+class TngAirDayNightScheduleSwitch(TngAirEntity, SwitchEntity):
+    """Enable/disable the weekly Day/Night thermostat schedule."""
+
+    _attr_translation_key = "day_night_schedule"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator, hp_hash: str, thermostat_id: int) -> None:
+        """Initialise the schedule switch."""
+        super().__init__(coordinator, hp_hash)
+        self._thermostat_id = thermostat_id
+        self._attr_unique_id = f"{hp_hash}_day_night_schedule"
+
+    @property
+    def _thermostat(self) -> ThermostatSettings | None:
+        return self.coordinator.data.thermostats.get(self._thermostat_id)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._thermostat is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        thermostat = self._thermostat
+        return thermostat.day_night_enabled if thermostat else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_update_thermostat(
+            self._hp_hash, self._thermostat_id, day_night_enabled=True
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_update_thermostat(
+            self._hp_hash, self._thermostat_id, day_night_enabled=False
+        )
+
+
+class TngAirVacationSwitch(TngAirEntity, SwitchEntity):
+    """Toggle Vacation mode (setback room temperature + optional boiler off)."""
+
+    _attr_translation_key = "vacation_mode"
+    _attr_icon = "mdi:airplane"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the vacation switch."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_vacation_mode"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.get_vacation_state(self._hp_hash).active
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_vacation_mode(self._hp_hash, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_vacation_mode(self._hp_hash, False)
+
+
+class TngAirVacationBoilerOffSwitch(TngAirEntity, SwitchEntity):
+    """Configure whether Vacation mode also disables domestic hot water heating."""
+
+    _attr_translation_key = "vacation_boiler_off"
+    _attr_icon = "mdi:water-boiler-off"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the vacation boiler-off option switch."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_vacation_boiler_off"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.get_vacation_state(self._hp_hash).turn_off_boiler
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_vacation_boiler_off(self._hp_hash, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_vacation_boiler_off(self._hp_hash, False)
