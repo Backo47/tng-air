@@ -130,8 +130,9 @@ class TngAirLocalServer:
                 return web.Response(
                     status=200,
                     body=upstream_body,
+                    content_type="application/json",
+                    charset="utf-8",
                     headers={
-                        "Content-Type": "application/json; charset=utf-8",
                         "Cache-Control": "no-cache",
                         "Connection": "close",
                     },
@@ -140,9 +141,10 @@ class TngAirLocalServer:
         hex_payload = f'"{local_rsp_raw.hex().upper()}"'
         return web.Response(
             status=200,
-            text=hex_payload,
+            body=hex_payload.encode("ascii"),
+            content_type="application/json",
+            charset="utf-8",
             headers={
-                "Content-Type": "application/json; charset=utf-8",
                 "Cache-Control": "no-cache",
                 "Connection": "close",
             },

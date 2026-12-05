@@ -106,6 +106,12 @@ class PendingLocalCommand:
     sent_cycles: int = 0
 
 
+def _format_local_command(cmd: LocalCommand) -> str:
+    """Return a compact string representation of non-None command overrides."""
+    parts = [f"{key}={val}" for key, val in asdict(cmd).items() if val is not None]
+    return ", ".join(parts) if parts else "<empty>"
+
+
 class TngAirData:
     """One snapshot of all pump views, keyed for entity lookup."""
 
@@ -430,6 +436,10 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 if pending_cmd is not None:
                     self._pending_local.pop(hp_hash, None)
                     state_changed = True
+                _LOGGER.info(
+                    "Heat pump %s confirmed local command (flag48=1 -> ACK 0)",
+                    hp_hash,
+                )
                 # ACK local confirmation with flag48=0 without confusing cloud.
                 should_forward = False
             elif (
@@ -449,6 +459,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     pending_cmd.state = "sent"
                     pending_cmd.sent_cycles += 1
                     should_forward = False
+                    _LOGGER.info(
+                        "Sending local command to %s (attempt %s/%s, flag48=2): %s",
+                        hp_hash,
+                        pending_cmd.sent_cycles,
+                        LOCAL_PENDING_MAX_CYCLES,
+                        _format_local_command(command_to_send),
+                    )
 
             rsp_plain = build_response_plain(
                 req_plain,
@@ -672,6 +689,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     return
                 self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
                 self._mark_local_pending(hp_hash)
+                _LOGGER.info(
+                    "Queued local command for %s: %s",
+                    hp_hash,
+                    _format_local_command(cmd),
+                )
             self.async_update_listeners()
             return
 
@@ -731,6 +753,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     return
                 self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
                 self._mark_local_pending(hp_hash)
+                _LOGGER.info(
+                    "Queued local command for %s: %s",
+                    hp_hash,
+                    _format_local_command(cmd),
+                )
             self.async_update_listeners()
             return
 
@@ -1023,6 +1050,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             if not cmd.is_empty:
                 self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
                 self._mark_local_pending(hp_hash)
+                _LOGGER.info(
+                    "Queued local command for %s: %s",
+                    hp_hash,
+                    _format_local_command(cmd),
+                )
             await self._async_save_vacation_state()
 
         self.async_update_listeners()
