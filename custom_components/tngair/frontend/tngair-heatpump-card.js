@@ -990,18 +990,13 @@ class TngAirHeatPumpCard extends HTMLElement {
       hasCompressorInfo,
       isCompressorRunning,
       compFreq,
-      boilerDemand,
+      heatingBoilerNow,
     } = data;
 
     const fanActive = hasCompressorInfo
       ? isCompressorRunning
       : heatingActive || boilerActive;
-    const boilerFlowActive = hasCompressorInfo
-      ? isCompressorRunning &&
-        boilerActive &&
-        boilerDemand &&
-        (boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint)
-      : boilerActive;
+    const boilerFlowActive = heatingBoilerNow;
     const accFlowActive = hasCompressorInfo
       ? isCompressorRunning && heatingActive && !boilerFlowActive
       : heatingActive;
@@ -1365,6 +1360,17 @@ class TngAirHeatPumpCard extends HTMLElement {
         ? Boolean(compRunningBin.attributes.boiler_demand)
         : boilerActive;
 
+    const heatingBoilerNow = hasCompressorInfo
+      ? isCompressorRunning &&
+        boilerActive &&
+        (!heatingActive ||
+          boilerBoostOn ||
+          ((boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint) &&
+            (waterTemp !== null && boilerTemp !== null
+              ? waterTemp >= boilerTemp + 0.5
+              : boilerDemand)))
+      : boilerActive;
+
     let statusText = t(lang, "status_idle");
     let statusClass = "status-idle";
     if (isVacation) {
@@ -1374,11 +1380,6 @@ class TngAirHeatPumpCard extends HTMLElement {
       statusText = t(lang, "status_off");
       statusClass = "status-off";
     } else if (hasCompressorInfo) {
-      const heatingBoilerNow =
-        isCompressorRunning &&
-        boilerActive &&
-        boilerDemand &&
-        (boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint);
       const heatingHouseNow =
         heatingActive &&
         (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1);
@@ -1419,7 +1420,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       hasCompressorInfo,
       isCompressorRunning,
       compFreq,
-      boilerDemand,
+      heatingBoilerNow,
     };
 
     const onOff = (flag) => t(lang, flag ? "on" : "off");
