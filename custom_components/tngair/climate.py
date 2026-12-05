@@ -218,9 +218,8 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             else:
                 overrides["night_temperature"] = temperature
         else:
-            # Outside schedule mode the portal drives one setpoint; mirror both.
+            # Outside schedule mode, write only day_temperature to match tngsmart.cz.
             overrides["day_temperature"] = temperature
-            overrides["night_temperature"] = temperature
 
         await self.coordinator.async_update_thermostat(
             self._hp_hash, self._thermostat_id, **overrides

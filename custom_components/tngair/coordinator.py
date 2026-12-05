@@ -436,12 +436,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 if pending_cmd is not None:
                     self._pending_local.pop(hp_hash, None)
                     state_changed = True
-                _LOGGER.info(
-                    "Heat pump %s confirmed local command (flag48=1 -> ACK 0)",
-                    hp_hash,
-                )
-                # ACK local confirmation with flag48=0 without confusing cloud.
-                should_forward = False
+                    # ACK our local command with flag48=0 without confusing cloud.
+                    should_forward = False
+                    _LOGGER.info(
+                        "Heat pump %s confirmed local command (flag48=1 -> ACK 0)",
+                        hp_hash,
+                    )
             elif (
                 telemetry.handshake_flag == HANDSHAKE_IDLE
                 and pending_cmd is not None

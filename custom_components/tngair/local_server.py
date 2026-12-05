@@ -20,6 +20,7 @@ from .const import HYBRID_FORWARD_TIMEOUT, MODE_HYBRID
 _LOGGER = logging.getLogger(__name__)
 
 _HTTP_READ_TIMEOUT = 10.0
+_LOCAL_RESPONSE_DELAY = 0.05  # Match ~35-50 ms cloud turnaround so MCU is ready to RX.
 _MAX_HEADER_BYTES = 8192
 _MAX_BODY_BYTES = 65536
 _STATUS_REASONS: dict[int, str] = {
@@ -342,6 +343,7 @@ class TngAirLocalServer:
             if upstream_body is not None:
                 return build_comm_response(upstream_body)
 
+        await asyncio.sleep(_LOCAL_RESPONSE_DELAY)
         hex_payload = f'"{local_rsp_raw.hex().upper()}"'.encode("ascii")
         return build_comm_response(hex_payload)
 

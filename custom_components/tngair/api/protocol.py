@@ -99,7 +99,7 @@ def encode_frame(plain: bytes, k: int | None = None) -> bytes:
     if len(plain) != PLAIN_LEN:
         raise ValueError(f"Expected {PLAIN_LEN} bytes, got {len(plain)}")
     if k is None:
-        k = random.randrange(0x40, 0xFC, 4)
+        k = random.randint(0, 255)
     wire = bytearray(FRAME_LEN)
     for p_idx, val in enumerate(plain):
         wire[P2W[p_idx]] = perm_b(val) ^ k
