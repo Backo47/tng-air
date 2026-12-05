@@ -7,7 +7,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -247,11 +247,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bo
                 f"{coordinator.local_host}:{coordinator.local_port}: {err}"
             ) from err
 
+        async def _async_stop_local(_event: Event) -> None:
+            await coordinator.async_shutdown()
+
         entry.async_on_unload(
-            hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STOP,
-                lambda _ev: hass.async_create_task(coordinator.async_shutdown()),
-            )
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_local)
         )
 
     await coordinator.async_config_entry_first_refresh()

@@ -448,9 +448,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             ):
                 if pending_cmd.sent_cycles >= LOCAL_PENDING_MAX_CYCLES:
                     _LOGGER.warning(
-                        "Local command for %s timed out after %s cycles without confirmation",
+                        "Local command for %s timed out after %s cycles without confirmation "
+                        "(rx flag48=%s, day=%s, night=%s, cmd=%s)",
                         hp_hash,
                         pending_cmd.sent_cycles,
+                        telemetry.handshake_flag,
+                        telemetry.day_temperature,
+                        telemetry.night_temperature,
+                        _format_local_command(pending_cmd.command),
                     )
                     self._pending_local.pop(hp_hash, None)
                     state_changed = True
