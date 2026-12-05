@@ -7,6 +7,7 @@ import base64
 import logging
 import socket
 from collections.abc import Awaitable, Callable
+from email.utils import formatdate
 from typing import Any
 
 import aiohttp
@@ -51,11 +52,35 @@ def build_http11_response(
         lines.append(f"Content-Type: {content_type}")
     if cache_control is not None:
         lines.append(f"Cache-Control: {cache_control}")
+    lines.append("Connection: close")
     if status != 204:
         lines.append(f"Content-Length: {len(body)}")
-    lines.append("Connection: close")
     header_bytes = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
     return header_bytes + body
+
+
+def build_comm_response(body: bytes) -> bytes:
+    """Build a byte-for-byte IIS/ASP.NET HTTP/1.1 200 OK response for the pump."""
+    date_hdr = formatdate(usegmt=True)
+    header = (
+        "HTTP/1.1 200 OK\r\n"
+        "Cache-Control: no-cache\r\n"
+        "Pragma: no-cache\r\n"
+        "Content-Type: application/json; charset=utf-8\r\n"
+        "Expires: -1\r\n"
+        "Server: Microsoft-IIS/10.0\r\n"
+        "X-Powered-By: ASP.NET\r\n"
+        "Referrer-Policy: no-referrer\r\n"
+        "Strict-Transport-Security: max-age=15768000\r\n"
+        "X-Frame-Options: deny\r\n"
+        "X-XSS-Protection: 1; mode=block\r\n"
+        "X-Content-Type-Options: nosniff\r\n"
+        f"Date: {date_hdr}\r\n"
+        "Connection: close\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "\r\n"
+    ).encode("latin-1")
+    return header + body
 
 
 class TngAirLocalServer:
@@ -258,6 +283,11 @@ class TngAirLocalServer:
 
             writer.write(resp_bytes)
             await writer.drain()
+            try:
+                if writer.can_write_eof():
+                    writer.write_eof()
+            except OSError:
+                pass
         except (
             asyncio.TimeoutError,
             ConnectionResetError,
@@ -310,20 +340,10 @@ class TngAirLocalServer:
         if self._mode == MODE_HYBRID and should_forward and self._cloud_ip:
             upstream_body = await self._forward_comm(device_id, raw)
             if upstream_body is not None:
-                return build_http11_response(
-                    200,
-                    upstream_body,
-                    content_type="application/json; charset=utf-8",
-                    cache_control="no-cache",
-                )
+                return build_comm_response(upstream_body)
 
         hex_payload = f'"{local_rsp_raw.hex().upper()}"'.encode("ascii")
-        return build_http11_response(
-            200,
-            hex_payload,
-            content_type="application/json; charset=utf-8",
-            cache_control="no-cache",
-        )
+        return build_comm_response(hex_payload)
 
     async def _forward_comm(self, device_id: str, raw: bytes) -> bytes | None:
         """Forward a 130B frame directly to explicit cloud_ip (never DNS)."""
