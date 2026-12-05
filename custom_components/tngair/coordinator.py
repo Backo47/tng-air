@@ -1,43 +1,70 @@
-"""Data update coordinator for TnG-Air."""
+"""Data update coordinator for TnG-Air (Cloud, Hybrid Proxy, and Local Offline)."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+import logging
+import time
 from typing import Any, TypeVar
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import (
     BasicSettings,
     HeatPumpSnapshot,
+    LocalCommand,
+    LocalTelemetry,
     ThermostatSettings,
     TngAirAuthError,
     TngAirClient,
     TngAirError,
     TngAirPendingError,
+    build_response_plain,
+    decode_frame,
+    decode_telemetry,
+    encode_frame,
 )
+from .api.protocol import HANDSHAKE_CONFIRMED, HANDSHAKE_IDLE
 from .const import (
+    CONF_CLOUD_IP,
+    CONF_CONNECTION_MODE,
+    CONF_ENABLE_HTTPS_RELAY,
+    CONF_LOCAL_HOST,
+    CONF_LOCAL_PORT,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
     CONF_USERNAME,
+    DEFAULT_CLOUD_IP,
+    DEFAULT_ENABLE_HTTPS_RELAY,
+    DEFAULT_LOCAL_HOST,
+    DEFAULT_LOCAL_PORT,
+    DEFAULT_POOL_TEMP,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_VACATION_TEMP,
     DOMAIN,
+    LOCAL_PENDING_MAX_CYCLES,
+    LOCAL_STATE_STORE_VERSION,
+    MODE_CLOUD,
+    MODE_HYBRID,
+    MODE_LOCAL_OFFLINE,
     VACATION_STORE_VERSION,
 )
+from .local_server import TngAirLocalServer
 
 _LOGGER = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_LOCAL_SAVE_INTERVAL_S = 600.0  # Throttle periodic plaintext cache writes to disk.
 
 
 @dataclass
@@ -70,46 +97,103 @@ class VacationState:
         )
 
 
+@dataclass
+class PendingLocalCommand:
+    """A queued or in-flight local write awaiting pump confirmation."""
+
+    command: LocalCommand
+    state: str = "queued"  # "queued" | "sent"
+    sent_cycles: int = 0
+
+
 class TngAirData:
-    """One refresh: snapshots + thermostat settings + basic settings, keyed for lookup."""
+    """One snapshot of all pump views, keyed for entity lookup."""
 
     def __init__(
         self,
         snapshots: dict[str, HeatPumpSnapshot],
         thermostats: dict[int, ThermostatSettings],
         basic_settings: dict[str, BasicSettings],
+        local_telemetry: dict[str, LocalTelemetry] | None = None,
     ) -> None:
         """Store the views by heat-pump hash / thermostat id."""
         self.snapshots = snapshots
         self.thermostats = thermostats
         self.basic_settings = basic_settings
+        self.local_telemetry = local_telemetry if local_telemetry is not None else {}
 
 
 class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
-    """Fetches all heat pump data and serializes writes per pump."""
+    """Coordinates cloud polling or local push/proxy server and serialized writes."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator from a config entry."""
-        scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        self.entry = entry
+        self.connection_mode = str(
+            self._opt_or_data(CONF_CONNECTION_MODE, MODE_CLOUD)
+        )
+        self.local_host = str(
+            self._opt_or_data(CONF_LOCAL_HOST, DEFAULT_LOCAL_HOST)
+        )
+        self.local_port = int(
+            self._opt_or_data(CONF_LOCAL_PORT, DEFAULT_LOCAL_PORT)
+        )
+        self.cloud_ip = str(self._opt_or_data(CONF_CLOUD_IP, DEFAULT_CLOUD_IP))
+        self.enable_https_relay = bool(
+            self._opt_or_data(CONF_ENABLE_HTTPS_RELAY, DEFAULT_ENABLE_HTTPS_RELAY)
+        )
+
+        scan_interval = int(
+            self._opt_or_data(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        )
+        update_interval = (
+            timedelta(seconds=scan_interval)
+            if self.connection_mode == MODE_CLOUD
+            else None
+        )
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(seconds=scan_interval),
+            update_interval=update_interval,
         )
-        self.entry = entry
-        self.client = TngAirClient(
-            async_get_clientsession(hass),
-            entry.data[CONF_USERNAME],
-            entry.data[CONF_PASSWORD],
+
+        username = entry.data.get(CONF_USERNAME)
+        password = entry.data.get(CONF_PASSWORD)
+        self.client: TngAirClient | None = (
+            TngAirClient(async_get_clientsession(hass), username, password)
+            if username and password
+            else None
         )
         self._login_lock = asyncio.Lock()
         self._login_generation = 0
         self._write_locks: dict[str, asyncio.Lock] = {}
-        self._store: Store[dict[str, dict[str, Any]]] = Store(
+
+        self._vacation_store: Store[dict[str, dict[str, Any]]] = Store(
             hass, VACATION_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.vacation"
         )
         self._vacation: dict[str, VacationState] = {}
+
+        self._local_store: Store[dict[str, Any]] = Store(
+            hass, LOCAL_STATE_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.local"
+        )
+        self._mac_to_hash: dict[str, str] = {}
+        self._known_pumps: dict[str, dict[str, Any]] = {}
+        self._software_cache: dict[str, dict[str, Any]] = {}
+        self._pending_local: dict[str, PendingLocalCommand] = {}
+        self._local_dirty = False
+        self._last_local_save = 0.0
+        self._local_server: TngAirLocalServer | None = None
+
+    def _opt_or_data(self, key: str, default: Any) -> Any:
+        if key in self.entry.options:
+            return self.entry.options[key]
+        return self.entry.data.get(key, default)
+
+    @property
+    def is_local_mode(self) -> bool:
+        """True when running the local HTTP listener (local_offline or hybrid)."""
+        return self.connection_mode in (MODE_LOCAL_OFFLINE, MODE_HYBRID)
 
     def _lock_for(self, hp_hash: str) -> asyncio.Lock:
         """Return the per-pump write lock."""
@@ -120,14 +204,111 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         return lock
 
     async def async_load_state(self) -> None:
-        """Load persisted Vacation mode states from HA storage."""
-        raw = await self._store.async_load()
-        if isinstance(raw, dict):
+        """Load persisted Vacation mode and local pump metadata/cache."""
+        raw_vac = await self._vacation_store.async_load()
+        if isinstance(raw_vac, dict):
             self._vacation = {
                 hp_hash: VacationState.from_dict(item)
-                for hp_hash, item in raw.items()
+                for hp_hash, item in raw_vac.items()
                 if isinstance(item, dict)
             }
+
+        raw_local = await self._local_store.async_load()
+        if isinstance(raw_local, dict):
+            mac_map = raw_local.get("mac_to_hash")
+            if isinstance(mac_map, dict):
+                self._mac_to_hash = {
+                    str(k).upper(): str(v) for k, v in mac_map.items()
+                }
+            pumps = raw_local.get("known_pumps")
+            if isinstance(pumps, dict):
+                self._known_pumps = {
+                    str(k): dict(v)
+                    for k, v in pumps.items()
+                    if isinstance(v, dict)
+                }
+            sw_cache = raw_local.get("software_cache")
+            if isinstance(sw_cache, dict):
+                self._software_cache = {
+                    str(k): dict(v)
+                    for k, v in sw_cache.items()
+                    if isinstance(v, dict)
+                }
+
+        if self.is_local_mode and self._known_pumps:
+            restored = self._restore_local_data_from_cache()
+            if restored.snapshots:
+                self.async_set_updated_data(restored)
+
+    def _restore_local_data_from_cache(self) -> TngAirData:
+        """Rebuild TngAirData from the last cached frames on HA startup."""
+        snapshots: dict[str, HeatPumpSnapshot] = {}
+        thermostats: dict[int, ThermostatSettings] = {}
+        basic_settings: dict[str, BasicSettings] = {}
+        local_telemetry: dict[str, LocalTelemetry] = {}
+
+        for hp_hash, meta in self._known_pumps.items():
+            plain_hex = meta.get("last_plain_hex")
+            if not isinstance(plain_hex, str):
+                continue
+            try:
+                plain = bytes.fromhex(plain_hex)
+                telemetry = decode_telemetry(plain)
+            except ValueError:
+                continue
+
+            thermostat_id = int(meta.get("thermostat_id") or 1)
+            description = str(meta.get("description") or "TnG-Air")
+            mac = str(meta.get("mac") or "")
+            last_iso = meta.get("last_data_iso")
+            last_dt: datetime | None = None
+            if isinstance(last_iso, str):
+                try:
+                    last_dt = datetime.fromisoformat(last_iso)
+                except ValueError:
+                    last_dt = None
+
+            snapshots[hp_hash] = telemetry.to_snapshot(
+                hp_hash,
+                description=description,
+                thermostat_id=thermostat_id,
+                last_data=last_dt,
+            )
+            thermostats[thermostat_id] = telemetry.to_thermostat(
+                hp_hash, thermostat_id=thermostat_id, pending=False
+            )
+            basic_settings[hp_hash] = telemetry.to_basic_settings(
+                hp_hash, mac=mac, pending=False, default_pool_temp=DEFAULT_POOL_TEMP
+            )
+            local_telemetry[hp_hash] = telemetry
+
+        return TngAirData(
+            snapshots=snapshots,
+            thermostats=thermostats,
+            basic_settings=basic_settings,
+            local_telemetry=local_telemetry,
+        )
+
+    async def _async_save_local_state(self, *, force: bool = False) -> None:
+        """Persist local pump mappings, software cache, and latest frames."""
+        now = time.monotonic()
+        if not force and (
+            not self._local_dirty or (now - self._last_local_save) < _LOCAL_SAVE_INTERVAL_S
+        ):
+            return
+        payload = {
+            "mac_to_hash": self._mac_to_hash,
+            "known_pumps": self._known_pumps,
+            "software_cache": self._software_cache,
+        }
+        await self._local_store.async_save(payload)
+        self._local_dirty = False
+        self._last_local_save = now
+
+    async def _async_on_software_cache_update(self) -> None:
+        """Persist updated firmware check cache immediately."""
+        self._local_dirty = True
+        await self._async_save_local_state(force=True)
 
     def get_vacation_state(self, hp_hash: str) -> VacationState:
         """Return the Vacation state for ``hp_hash``, initializing if absent."""
@@ -139,11 +320,197 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
     async def _async_save_vacation_state(self) -> None:
         """Persist Vacation mode states to HA storage."""
-        payload = {hp_hash: state.to_dict() for hp_hash, state in self._vacation.items()}
-        await self._store.async_save(payload)
+        payload = {
+            hp_hash: state.to_dict() for hp_hash, state in self._vacation.items()
+        }
+        await self._vacation_store.async_save(payload)
 
-    async def _async_ensure_login(self, failed_generation: int | None = None) -> None:
+    # --- Local server lifecycle -------------------------------------------
+
+    async def async_start_local_server(self) -> None:
+        """Start the local HTTP listener (and optional 443 relay)."""
+        if not self.is_local_mode or self._local_server is not None:
+            return
+        server = TngAirLocalServer(
+            self.hass,
+            host=self.local_host,
+            port=self.local_port,
+            mode=self.connection_mode,
+            cloud_ip=self.cloud_ip,
+            enable_https_relay=self.enable_https_relay,
+            on_frame=self._async_handle_local_frame,
+            software_cache=self._software_cache,
+            on_software_cache_update=self._async_on_software_cache_update,
+        )
+        await server.async_start()
+        self._local_server = server
+
+    async def async_shutdown(self) -> None:
+        """Stop the local HTTP listener and flush cached local metadata."""
+        if self._local_server is not None:
+            await self._local_server.async_stop()
+            self._local_server = None
+        if self._local_dirty:
+            await self._async_save_local_state(force=True)
+
+    # --- Local frame handling ---------------------------------------------
+
+    def _resolve_local_pump(self, device_id: str) -> tuple[str, str]:
+        """Resolve ``(hp_hash, mac)`` for an incoming local device_id."""
+        mac = (
+            device_id[-12:].upper()
+            if len(device_id) >= 12
+            else device_id.upper()
+        )
+
+        hp_hash = self._mac_to_hash.get(mac)
+        if hp_hash is None:
+            # Preserve existing cloud device unique_id when migrating cloud -> local.
+            dev_reg = dr.async_get(self.hass)
+            entry_devices = dr.async_entries_for_config_entry(
+                dev_reg, self.entry.entry_id
+            )
+            tng_hashes = [
+                ident
+                for dev in entry_devices
+                for dom, ident in dev.identifiers
+                if dom == DOMAIN
+            ]
+            if len(tng_hashes) == 1:
+                hp_hash = tng_hashes[0]
+            else:
+                hp_hash = device_id
+            self._mac_to_hash[mac] = hp_hash
+            self._local_dirty = True
+
+        meta = self._known_pumps.get(hp_hash)
+        if meta is None:
+            used_tids = {
+                int(m.get("thermostat_id") or 0)
+                for m in self._known_pumps.values()
+            }
+            next_tid = max(used_tids, default=0) + 1
+            self._known_pumps[hp_hash] = {
+                "description": "TnG-Air",
+                "mac": mac,
+                "device_id": device_id,
+                "thermostat_id": next_tid,
+            }
+            self._local_dirty = True
+        else:
+            if meta.get("mac") != mac or meta.get("device_id") != device_id:
+                meta["mac"] = mac
+                meta["device_id"] = device_id
+                self._local_dirty = True
+
+        return hp_hash, mac
+
+    async def _async_handle_local_frame(
+        self, device_id: str, raw: bytes
+    ) -> tuple[bytes, bool]:
+        """Decode an incoming 130B frame, push to HA, and return ``(rsp_raw, forward)``."""
+        req_plain, _ = decode_frame(raw)
+        telemetry = decode_telemetry(req_plain)
+        now_local = dt_util.now()
+        now_utc = dt_util.utcnow()
+
+        hp_hash, mac = self._resolve_local_pump(device_id)
+        meta = self._known_pumps[hp_hash]
+        thermostat_id = int(meta.get("thermostat_id") or 1)
+        description = str(meta.get("description") or "TnG-Air")
+
+        should_forward = True
+        command_to_send: LocalCommand | None = None
+        state_changed = False
+
+        async with self._lock_for(hp_hash):
+            pending_cmd = self._pending_local.get(hp_hash)
+
+            if telemetry.handshake_flag == HANDSHAKE_CONFIRMED:
+                if pending_cmd is not None:
+                    self._pending_local.pop(hp_hash, None)
+                    state_changed = True
+                # ACK local confirmation with flag48=0 without confusing cloud.
+                should_forward = False
+            elif (
+                telemetry.handshake_flag == HANDSHAKE_IDLE
+                and pending_cmd is not None
+            ):
+                if pending_cmd.sent_cycles >= LOCAL_PENDING_MAX_CYCLES:
+                    _LOGGER.warning(
+                        "Local command for %s timed out after %s cycles without confirmation",
+                        hp_hash,
+                        pending_cmd.sent_cycles,
+                    )
+                    self._pending_local.pop(hp_hash, None)
+                    state_changed = True
+                else:
+                    command_to_send = pending_cmd.command
+                    pending_cmd.state = "sent"
+                    pending_cmd.sent_cycles += 1
+                    should_forward = False
+
+            rsp_plain = build_response_plain(
+                req_plain,
+                now_local,
+                command_to_send,
+                default_pool_temp=DEFAULT_POOL_TEMP,
+            )
+            is_pending = hp_hash in self._pending_local
+
+        meta["last_plain_hex"] = req_plain.hex()
+        meta["last_data_iso"] = now_utc.isoformat()
+        self._local_dirty = True
+        await self._async_save_local_state(force=state_changed)
+
+        current = self.data
+        snapshots = dict(current.snapshots) if current else {}
+        thermostats = dict(current.thermostats) if current else {}
+        basic_settings = dict(current.basic_settings) if current else {}
+        local_telemetry = dict(current.local_telemetry) if current else {}
+
+        existing_ts = thermostats.get(thermostat_id)
+        existing_weekly = existing_ts.weekly if existing_ts else None
+
+        snapshots[hp_hash] = telemetry.to_snapshot(
+            hp_hash,
+            description=description,
+            thermostat_id=thermostat_id,
+            last_data=now_utc,
+        )
+        thermostats[thermostat_id] = telemetry.to_thermostat(
+            hp_hash,
+            thermostat_id=thermostat_id,
+            pending=is_pending,
+            existing_weekly=existing_weekly,
+        )
+        basic_settings[hp_hash] = telemetry.to_basic_settings(
+            hp_hash,
+            mac=mac,
+            pending=is_pending,
+            default_pool_temp=DEFAULT_POOL_TEMP,
+        )
+        local_telemetry[hp_hash] = telemetry
+
+        self.async_set_updated_data(
+            TngAirData(
+                snapshots=snapshots,
+                thermostats=thermostats,
+                basic_settings=basic_settings,
+                local_telemetry=local_telemetry,
+            )
+        )
+
+        return encode_frame(rsp_plain), should_forward
+
+    # --- Cloud polling & auth ---------------------------------------------
+
+    async def _async_ensure_login(
+        self, failed_generation: int | None = None
+    ) -> None:
         """Log in if not authenticated or if the caller observed an expired session."""
+        if self.client is None:
+            raise ConfigEntryAuthFailed("Missing cloud credentials")
         async with self._login_lock:
             needs_login = not self.client.logged_in or (
                 failed_generation is not None
@@ -155,6 +522,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
     async def _async_with_reauth(self, fn: Callable[[], Awaitable[_T]]) -> _T:
         """Run an API call, transparently re-authenticating once on session expiry."""
+        if self.client is None:
+            raise ConfigEntryAuthFailed("Missing cloud credentials")
         await self._async_ensure_login()
         gen = self._login_generation
         try:
@@ -165,7 +534,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             return await fn()
 
     async def _async_update_data(self) -> TngAirData:
-        """Fetch snapshots + thermostats + basic settings, re-authenticating if needed."""
+        """Fetch snapshots + thermostats + basic settings (cloud mode only)."""
+        if self.connection_mode != MODE_CLOUD:
+            return (
+                self.data
+                if self.data is not None
+                else TngAirData({}, {}, {}, {})
+            )
+
         try:
             snapshots = await self._async_with_reauth(self._fetch_snapshots)
         except TngAirAuthError as err:
@@ -175,8 +551,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
         return await self._collect(snapshots)
 
-    async def _collect(self, snapshots: dict[str, HeatPumpSnapshot]) -> TngAirData:
-        """Assemble the full dataset in parallel; sub-fetch failures degrade gracefully."""
+    async def _collect(
+        self, snapshots: dict[str, HeatPumpSnapshot]
+    ) -> TngAirData:
+        """Assemble the full cloud dataset in parallel; sub-fetch failures degrade gracefully."""
+        assert self.client is not None
+        client = self.client
+
         thermostat_ids = [
             tid
             for snap in snapshots.values()
@@ -186,13 +567,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
         thermostat_tasks = [
             self._async_with_reauth(
-                lambda tid=tid: self.client.async_get_thermostat(tid)
+                lambda tid=tid: client.async_get_thermostat(tid)
             )
             for tid in thermostat_ids
         ]
         basic_tasks = [
             self._async_with_reauth(
-                lambda hp_hash=hp_hash: self.client.async_get_basic_settings(hp_hash)
+                lambda hp_hash=hp_hash: client.async_get_basic_settings(hp_hash)
             )
             for hp_hash in hp_hashes
         ]
@@ -217,31 +598,98 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 _LOGGER.debug("basic settings for %s unavailable: %s", hp_hash, res)
             else:
                 basic_settings[hp_hash] = res
+                if res.mac:
+                    mac_u = res.mac.upper()
+                    snap = snapshots.get(hp_hash)
+                    if self._mac_to_hash.get(mac_u) != hp_hash:
+                        self._mac_to_hash[mac_u] = hp_hash
+                        self._local_dirty = True
+                    meta = self._known_pumps.setdefault(hp_hash, {})
+                    if snap:
+                        meta["description"] = snap.description
+                        if tid := snap.raw.get("ThermostatId"):
+                            meta["thermostat_id"] = tid
+                    meta["mac"] = mac_u
+
+        if self._local_dirty:
+            await self._async_save_local_state(force=True)
 
         return TngAirData(
             snapshots=snapshots,
             thermostats=thermostats,
             basic_settings=basic_settings,
+            local_telemetry={},
         )
 
     async def _fetch_snapshots(self) -> dict[str, HeatPumpSnapshot]:
         """Return live snapshots keyed by hash."""
+        assert self.client is not None
         snapshots = await self.client.async_get_snapshots()
         return {snap.hash: snap for snap in snapshots}
 
-    # --- Serialized fresh read-modify-write helpers ------------------------
+    # --- Serialized fresh read-modify-write / local queue helpers ---------
+
+    def _mark_local_pending(self, hp_hash: str) -> None:
+        """Mark pending flags immediately in current TngAirData for responsive UI."""
+        if not self.data:
+            return
+        basic = self.data.basic_settings.get(hp_hash)
+        if basic is not None:
+            basic.pending = True
+        snap = self.data.snapshots.get(hp_hash)
+        tid = snap.raw.get("ThermostatId") if snap else None
+        thermostat = self.data.thermostats.get(tid) if tid else None
+        if thermostat is not None:
+            thermostat.settings_pending = True
 
     async def async_update_basic_settings(
         self, hp_hash: str, *, force: bool = False, **overrides: Any
     ) -> None:
-        """Fresh-read BasicSettings, apply overrides in one POST, and refresh."""
+        """Update basic settings via cloud RMW or local command queue."""
+        if self.is_local_mode:
+            async with self._lock_for(hp_hash):
+                if hp_hash in self._pending_local and not force:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="settings_pending",
+                    )
+                cmd = LocalCommand(
+                    heating_on=overrides.get("heating_on"),
+                    heating_mode=overrides.get("heating_mode"),
+                    heating_boost=overrides.get("heating_boost"),
+                    heating_temp_const=overrides.get("heating_temp_const"),
+                    boiler_on=overrides.get("boiler_on"),
+                    boiler_boost=overrides.get("boiler_boost"),
+                    boiler_temp=overrides.get("boiler_temp"),
+                    pool_temp=overrides.get("pool_temp"),
+                    equitherm_p20=overrides.get("equitherm_p20"),
+                    equitherm_p10=overrides.get("equitherm_p10"),
+                    equitherm_p0=overrides.get("equitherm_p0"),
+                    equitherm_m10=overrides.get("equitherm_m10"),
+                    equitherm_m20=overrides.get("equitherm_m20"),
+                )
+                if cmd.is_empty:
+                    return
+                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
+                self._mark_local_pending(hp_hash)
+            self.async_update_listeners()
+            return
+
+        if self.client is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"error": "Missing cloud credentials"},
+            )
+        client = self.client
+
         async with self._lock_for(hp_hash):
             try:
                 fresh = await self._async_with_reauth(
-                    lambda: self.client.async_get_basic_settings(hp_hash)
+                    lambda: client.async_get_basic_settings(hp_hash)
                 )
                 await self._async_with_reauth(
-                    lambda: self.client.async_set_basic_settings(
+                    lambda: client.async_set_basic_settings(
                         fresh, force=force, **overrides
                     )
                 )
@@ -266,14 +714,41 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         force: bool = False,
         **overrides: Any,
     ) -> None:
-        """Fresh-read ThermostatSettings, apply overrides in one POST, and refresh."""
+        """Update thermostat settings via cloud RMW or local command queue."""
+        if self.is_local_mode:
+            async with self._lock_for(hp_hash):
+                if hp_hash in self._pending_local and not force:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="settings_pending",
+                    )
+                cmd = LocalCommand(
+                    day_temperature=overrides.get("day_temperature"),
+                    night_temperature=overrides.get("night_temperature"),
+                    day_night_enabled=overrides.get("day_night_enabled"),
+                )
+                if cmd.is_empty:
+                    return
+                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
+                self._mark_local_pending(hp_hash)
+            self.async_update_listeners()
+            return
+
+        if self.client is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"error": "Missing cloud credentials"},
+            )
+        client = self.client
+
         async with self._lock_for(hp_hash):
             try:
                 fresh = await self._async_with_reauth(
-                    lambda: self.client.async_get_thermostat(thermostat_id)
+                    lambda: client.async_get_thermostat(thermostat_id)
                 )
                 await self._async_with_reauth(
-                    lambda: self.client.async_set_thermostat(
+                    lambda: client.async_set_thermostat(
                         fresh, force=force, **overrides
                     )
                 )
@@ -330,6 +805,23 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         override_heating_boost: bool | None = None,
     ) -> None:
         """Activate or deactivate Vacation mode, saving/restoring prior settings."""
+        if self.is_local_mode:
+            await self._async_set_vacation_mode_local(
+                hp_hash,
+                enable,
+                override_day_night_enabled=override_day_night_enabled,
+                override_heating_boost=override_heating_boost,
+            )
+            return
+
+        if self.client is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"error": "Missing cloud credentials"},
+            )
+        client = self.client
+
         async with self._lock_for(hp_hash):
             state = self.get_vacation_state(hp_hash)
             if enable == state.active:
@@ -350,11 +842,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
                 if thermostat_id:
                     fresh_thermostat = await self._async_with_reauth(
-                        lambda: self.client.async_get_thermostat(thermostat_id)
+                        lambda: client.async_get_thermostat(thermostat_id)
                     )
                 if need_basic:
                     fresh_basic = await self._async_with_reauth(
-                        lambda: self.client.async_get_basic_settings(hp_hash)
+                        lambda: client.async_get_basic_settings(hp_hash)
                     )
 
                 # Pre-check pending flags on both targets before issuing any write.
@@ -367,7 +859,6 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     )
 
                 if enable:
-                    # Preserve any previously saved pre-vacation values on partial-failure retry.
                     if fresh_thermostat is not None and state.saved_day_temp is None:
                         state.saved_day_temp = fresh_thermostat.day_temperature
                         state.saved_night_temp = fresh_thermostat.night_temperature
@@ -379,14 +870,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
                     if fresh_thermostat is not None:
                         await self._async_with_reauth(
-                            lambda: self.client.async_set_thermostat(
+                            lambda: client.async_set_thermostat(
                                 fresh_thermostat,
                                 day_temperature=state.vacation_temp,
                                 night_temperature=state.vacation_temp,
                                 day_night_enabled=False,
                             )
                         )
-                        # Persist backup immediately so a subsequent boiler failure never loses originals.
                         await self._async_save_vacation_state()
 
                     if (
@@ -395,7 +885,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                         and fresh_basic.boiler_on
                     ):
                         await self._async_with_reauth(
-                            lambda: self.client.async_set_basic_settings(
+                            lambda: client.async_set_basic_settings(
                                 fresh_basic, boiler_on=False
                             )
                         )
@@ -412,7 +902,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                             else state.saved_day_night_enabled
                         )
                         await self._async_with_reauth(
-                            lambda: self.client.async_set_thermostat(
+                            lambda: client.async_set_thermostat(
                                 fresh_thermostat,
                                 day_temperature=state.saved_day_temp,
                                 night_temperature=state.saved_night_temp,
@@ -432,7 +922,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
                     if basic_overrides and fresh_basic is not None:
                         await self._async_with_reauth(
-                            lambda: self.client.async_set_basic_settings(
+                            lambda: client.async_set_basic_settings(
                                 fresh_basic, **basic_overrides
                             )
                         )
@@ -457,3 +947,82 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 ) from err
 
         await self.async_request_refresh()
+
+    async def _async_set_vacation_mode_local(
+        self,
+        hp_hash: str,
+        enable: bool,
+        *,
+        override_day_night_enabled: bool | None = None,
+        override_heating_boost: bool | None = None,
+    ) -> None:
+        """Activate/deactivate Vacation mode in local/hybrid mode in one atomic frame."""
+        async with self._lock_for(hp_hash):
+            state = self.get_vacation_state(hp_hash)
+            if enable == state.active:
+                return
+            if hp_hash in self._pending_local:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="settings_pending",
+                )
+
+            snap = self.data.snapshots.get(hp_hash) if self.data else None
+            tid = snap.raw.get("ThermostatId") if snap else None
+            thermostat = self.data.thermostats.get(tid) if (self.data and tid) else None
+            basic = self.data.basic_settings.get(hp_hash) if self.data else None
+
+            if enable:
+                if thermostat is not None and state.saved_day_temp is None:
+                    state.saved_day_temp = thermostat.day_temperature
+                    state.saved_night_temp = thermostat.night_temperature
+                    state.saved_day_night_enabled = thermostat.day_night_enabled
+                if basic is not None and state.saved_boiler_on is None:
+                    state.saved_boiler_on = basic.boiler_on
+
+                boiler_off = (
+                    False
+                    if (state.turn_off_boiler and basic is not None and basic.boiler_on)
+                    else None
+                )
+                cmd = LocalCommand(
+                    day_temperature=state.vacation_temp,
+                    night_temperature=state.vacation_temp,
+                    day_night_enabled=False,
+                    boiler_on=boiler_off,
+                )
+                state.active = True
+            else:
+                target_day_night = (
+                    override_day_night_enabled
+                    if override_day_night_enabled is not None
+                    else state.saved_day_night_enabled
+                )
+                boiler_restore = (
+                    True
+                    if (
+                        state.saved_boiler_on is True
+                        and basic is not None
+                        and not basic.boiler_on
+                    )
+                    else None
+                )
+                cmd = LocalCommand(
+                    day_temperature=state.saved_day_temp,
+                    night_temperature=state.saved_night_temp,
+                    day_night_enabled=target_day_night,
+                    boiler_on=boiler_restore,
+                    heating_boost=override_heating_boost,
+                )
+                state.active = False
+                state.saved_day_temp = None
+                state.saved_night_temp = None
+                state.saved_day_night_enabled = None
+                state.saved_boiler_on = None
+
+            if not cmd.is_empty:
+                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
+                self._mark_local_pending(hp_hash)
+            await self._async_save_vacation_state()
+
+        self.async_update_listeners()

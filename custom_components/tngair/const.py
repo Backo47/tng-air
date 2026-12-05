@@ -14,7 +14,31 @@ MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
-VERSION = "0.5.2"
+VERSION = "0.6.0"
+
+# Connection modes & local/hybrid server configuration.
+CONF_CONNECTION_MODE = "connection_mode"
+MODE_CLOUD = "cloud"
+MODE_HYBRID = "hybrid"
+MODE_LOCAL_OFFLINE = "local_offline"
+CONNECTION_MODES = (MODE_CLOUD, MODE_HYBRID, MODE_LOCAL_OFFLINE)
+
+CONF_LOCAL_HOST = "local_host"
+DEFAULT_LOCAL_HOST = "0.0.0.0"
+
+CONF_LOCAL_PORT = "local_port"
+DEFAULT_LOCAL_PORT = 80
+
+CONF_CLOUD_IP = "cloud_ip"
+DEFAULT_CLOUD_IP = "81.2.194.227"
+
+CONF_ENABLE_HTTPS_RELAY = "enable_https_relay"
+DEFAULT_ENABLE_HTTPS_RELAY = False
+
+HYBRID_FORWARD_TIMEOUT = 3  # seconds
+LOCAL_PENDING_MAX_CYCLES = 3
+LOCAL_STATE_STORE_VERSION = 1
+DEFAULT_POOL_TEMP = 37
 
 # Heat pump HeatingMode numeric codes on the tngsmart.cz portal.
 HEATING_MODE_CONSTANT = 0

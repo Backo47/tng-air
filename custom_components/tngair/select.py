@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -61,13 +61,27 @@ async def async_setup_entry(
     entry: TngAirConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up select entities for every pump whose config could be read."""
+    """Set up select entities and dynamically register newly discovered local pumps."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        TngAirSelect(coordinator, hp_hash, description)
-        for hp_hash in coordinator.data.basic_settings
-        for description in SELECTS
-    )
+    known_basic: set[str] = set()
+
+    @callback
+    def _async_add_for_new_pumps() -> None:
+        if not coordinator.data:
+            return
+        entities: list[SelectEntity] = []
+        for hp_hash in coordinator.data.basic_settings:
+            if hp_hash not in known_basic:
+                known_basic.add(hp_hash)
+                entities.extend(
+                    TngAirSelect(coordinator, hp_hash, description)
+                    for description in SELECTS
+                )
+        if entities:
+            async_add_entities(entities)
+
+    _async_add_for_new_pumps()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_for_new_pumps))
 
 
 class TngAirSelect(TngAirEntity, SelectEntity):

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -76,22 +76,40 @@ async def async_setup_entry(
     entry: TngAirConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up on/off switches for every pump."""
+    """Set up on/off switches and dynamically register newly discovered local pumps."""
     coordinator = entry.runtime_data
-    entities: list[SwitchEntity] = [
-        TngAirSwitch(coordinator, hp_hash, description)
-        for hp_hash in coordinator.data.basic_settings
-        for description in SWITCHES
-    ]
-    for hp_hash, snap in coordinator.data.snapshots.items():
-        thermostat_id = snap.raw.get("ThermostatId")
-        if thermostat_id:
-            entities.append(
-                TngAirDayNightScheduleSwitch(coordinator, hp_hash, thermostat_id)
-            )
-        entities.append(TngAirVacationSwitch(coordinator, hp_hash))
-        entities.append(TngAirVacationBoilerOffSwitch(coordinator, hp_hash))
-    async_add_entities(entities)
+    known_basic: set[str] = set()
+    known_snapshots: set[str] = set()
+
+    @callback
+    def _async_add_for_new_pumps() -> None:
+        if not coordinator.data:
+            return
+        entities: list[SwitchEntity] = []
+        for hp_hash in coordinator.data.basic_settings:
+            if hp_hash not in known_basic:
+                known_basic.add(hp_hash)
+                entities.extend(
+                    TngAirSwitch(coordinator, hp_hash, description)
+                    for description in SWITCHES
+                )
+        for hp_hash, snap in coordinator.data.snapshots.items():
+            if hp_hash not in known_snapshots:
+                known_snapshots.add(hp_hash)
+                thermostat_id = snap.raw.get("ThermostatId")
+                if thermostat_id:
+                    entities.append(
+                        TngAirDayNightScheduleSwitch(
+                            coordinator, hp_hash, thermostat_id
+                        )
+                    )
+                entities.append(TngAirVacationSwitch(coordinator, hp_hash))
+                entities.append(TngAirVacationBoilerOffSwitch(coordinator, hp_hash))
+        if entities:
+            async_add_entities(entities)
+
+    _async_add_for_new_pumps()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_for_new_pumps))
 
 
 class TngAirSwitch(TngAirEntity, SwitchEntity):

@@ -3,10 +3,31 @@
     "step": {
       "user": {
         "title": "TnG-Air Smart",
+        "description": "Select how Home Assistant communicates with your heat pump.",
+        "data": {
+          "connection_mode": "Connection mode"
+        }
+      },
+      "cloud": {
+        "title": "Cloud (tngsmart.cz)",
         "description": "Enter your tngsmart.cz portal credentials.",
         "data": {
           "username": "Username",
           "password": "Password"
+        }
+      },
+      "local": {
+        "title": "Local Server (Local Push / Hybrid)",
+        "description": "Starts a local HTTP listener to receive 1-minute frames directly from the heat pump (requires DNS override tngsmart.cz -> Home Assistant IP).",
+        "data": {
+          "local_host": "Bind address",
+          "local_port": "HTTP port",
+          "cloud_ip": "tngsmart.cz cloud IP address",
+          "enable_https_relay": "Enable HTTPS TCP relay (port 443 -> cloud)"
+        },
+        "data_description": {
+          "cloud_ip": "Explicit IPv4/IPv6 address of tngsmart.cz (never a hostname, to avoid a DNS loop).",
+          "enable_https_relay": "Optional transparent TCP tunnel on port 443 so browsers on the same LAN can still reach https://tngsmart.cz."
         }
       },
       "reauth_confirm": {
@@ -28,12 +49,22 @@
     },
     "error": {
       "invalid_auth": "Invalid username or password.",
-      "cannot_connect": "Could not connect to tngsmart.cz."
+      "cannot_connect": "Could not connect to tngsmart.cz.",
+      "invalid_ip": "Enter a valid literal IP address (not a hostname)."
     },
     "abort": {
-      "already_configured": "This account is already configured.",
+      "already_configured": "This configuration is already added.",
       "reauth_successful": "Re-authentication successful.",
       "reconfigure_successful": "Credentials updated."
+    }
+  },
+  "selector": {
+    "connection_mode": {
+      "options": {
+        "cloud": "Cloud (tngsmart.cz)",
+        "hybrid": "Hybrid (Local-First Proxy)",
+        "local_offline": "Local Offline (100% no internet)"
+      }
     }
   },
   "entity": {
@@ -58,6 +89,24 @@
       },
       "last_data": {
         "name": "Last data"
+      },
+      "op_temp_1": {
+        "name": "Operating temperature 1 (outlet)"
+      },
+      "op_temp_2": {
+        "name": "Operating temperature 2 (return)"
+      },
+      "op_temp_3": {
+        "name": "Operating temperature 3 (evaporator)"
+      },
+      "op_temp_4": {
+        "name": "Operating temperature 4 (compressor)"
+      },
+      "compressor_frequency": {
+        "name": "Compressor frequency"
+      },
+      "uptime": {
+        "name": "Heat pump uptime"
       }
     },
     "binary_sensor": {
@@ -72,6 +121,9 @@
       },
       "settings_pending": {
         "name": "Awaiting confirmation"
+      },
+      "compressor_running": {
+        "name": "Compressor running"
       }
     },
     "climate": {
@@ -174,13 +226,39 @@
   "options": {
     "step": {
       "init": {
+        "title": "TnG-Air connection mode",
         "data": {
-          "scan_interval": "Polling interval (s)"
+          "connection_mode": "Connection mode"
+        }
+      },
+      "cloud": {
+        "title": "Cloud mode settings",
+        "data": {
+          "scan_interval": "Polling interval (s)",
+          "username": "Username",
+          "password": "Password"
         },
         "data_description": {
           "scan_interval": "How often HA queries the tngsmart.cz portal for new values."
         }
+      },
+      "local": {
+        "title": "Local / Hybrid mode settings",
+        "data": {
+          "local_host": "Bind address",
+          "local_port": "HTTP port",
+          "cloud_ip": "tngsmart.cz cloud IP address",
+          "enable_https_relay": "Enable HTTPS TCP relay (port 443 -> cloud)"
+        },
+        "data_description": {
+          "cloud_ip": "Explicit IPv4/IPv6 address of tngsmart.cz (never a hostname, to avoid a DNS loop)."
+        }
       }
+    },
+    "error": {
+      "invalid_auth": "Invalid username or password.",
+      "cannot_connect": "Could not connect to tngsmart.cz.",
+      "invalid_ip": "Enter a valid literal IP address (not a hostname)."
     }
   },
   "exceptions": {

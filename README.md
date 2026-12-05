@@ -17,12 +17,13 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
 | **Ekvitermní režim a uživatelská křivka** | ✅ |
 | **Režim Dovolená + vlastní Lovelace karta** | ✅ |
+| **Lokální push (`local_offline`) + Hybrid Proxy (`hybrid`)** | ✅ |
 
 ## Entity (na každé čerpadlo)
 
 **Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C, respektuje denní/noční rozvrh), zapnutí/vypnutí topení (`HEAT` / `OFF`) a předvolby (`Standard`, `Dovolená`, `Boost`, `Rozvrh`).
-**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky a čas posledních dat (diagnostika).
-**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, čas posledních dat (diagnostika) — a v lokálním/hybridním režimu navíc 4 provozní teploty (`op_temp_1..4`), **frekvence kompresoru** a **doba běhu čerpadla (uptime)**.
+**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika) a v lokálním/hybridním režimu **Kompresor běží**.
 **Select:** režim vytápění (`Konstantní teplota` / `Ekviterm`), ekvitermní křivka (`Křivka 1`–`5` / `Vlastní`).
 **Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené.
 **Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu, noční teplota, teplota pro dovolenou a 5 bodů uživatelské ekvitermní křivky (`+20`, `+10`, `0`, `-10`, `-20 °C`).
@@ -40,11 +41,25 @@ Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (b
 - `tngair.set_equitherm_curve` — nastaví všechny body ekvitermní křivky (`p20`, `p10`, `p0`, `m10`, `m20`), volitelně i `heating_mode` a `equit_curve`, v jediném read-modify-write požadavku.
 - `tngair.update_settings` — hromadně změní více parametrů čerpadla najednou bez rizika `TngAirPendingError` mezi jednotlivými změnami.
 
-## Instalace
+## Instalace a režimy připojení
 
 Přes HACS jako custom repository, nebo zkopíruj `custom_components/tngair/` do
 konfigurace HA. Pak *Nastavení → Zařízení a služby → Přidat integraci → TnG-Air*
-a zadej údaje k tngsmart.cz.
+a vyber jeden ze tří režimů (lze kdykoliv přepnout v *Konfigurovat*):
+
+1. **`cloud`** — stávající režim přes webový portál `tngsmart.cz` (vyžaduje jméno a heslo).
+2. **`hybrid` (Local-First Proxy)** — čtení i ovládání z HA běží okamžitě lokálně přes 130B binární protokol; když z HA nečeká žádný lokální příkaz, pasivně přepošle rámec na explicitní `cloud_ip` (`81.2.194.227`, s hlavičkou `Host: tngsmart.cz`, bez DNS překladu). Při výpadku internetu plynule funguje dál lokálně.
+3. **`local_offline`** — 100 % lokální provoz bez přístupu k internetu a bez zadávání hesla k `tngsmart.cz`.
+
+### Nasazení lokálního / hybridního režimu (Docker + Pi-hole)
+
+1. **Síť Home Assistantu (port `80`):**
+   - Čerpadlo se připojuje na `http://tngsmart.cz:80` (čisté HTTP/1.0).
+   - Pokud HA běží v Dockeru s `network_mode: host`, nastav `local_port: 80` (výchozí).
+   - Pokud používáš bridge síť s mapováním portů (např. `-p 80:8088`), nastav v integraci `local_port: 8088`, aby hostitelský port `80` směřoval na kontejner.
+2. **Pi-hole Local DNS:**
+   - V Pi-hole přidej Local DNS záznam `tngsmart.cz` → `<IP adresa HA serveru>` a restartuj DNS resolver (`pihole restartdns`).
+   - *Volitelně (jen pro MAC čerpadla, aby ostatní počítače v síti chodily na web `tngsmart.cz` napřímo):* v `/etc/dnsmasq.d/99-tngair.conf` můžeš nastavit `dhcp-mac=set:heatpump,fc:0f:e7:e3:2a:21` a tagovat odpověď, případně nechat globální záznam v Pi-hole a v integraci zapnout **`enable_https_relay: true`** (přepošle port `443` na `<cloud_ip>:443`, takže `https://tngsmart.cz` v prohlížeči dál funguje).
 
 ## Vývoj / průzkum
 

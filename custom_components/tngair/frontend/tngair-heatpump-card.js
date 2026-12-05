@@ -58,6 +58,8 @@ const I18N = {
     sch_target: "Cíl",
     sch_eq_target: "Ekviterm cíl",
     sch_water_target: "Cíl vody",
+    sch_comp_run: "Kompresor: {f}",
+    sch_comp_idle: "Kompresor stojí",
     room: "Místnost",
     target: "Cíl",
     toggle_heating: "Zapnout/vypnout topení",
@@ -131,6 +133,8 @@ const I18N = {
     sch_target: "Target",
     sch_eq_target: "Equitherm target",
     sch_water_target: "Water target",
+    sch_comp_run: "Compressor: {f}",
+    sch_comp_idle: "Compressor idle",
     room: "Room",
     target: "Target",
     toggle_heating: "Turn heating on/off",
@@ -463,11 +467,13 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "heating_water_temperature" || /_(heating_water_temperature|teplota_topne_vody)$/.test(slug)) assign("water_temp");
         else if (tk === "boiler_temperature" || /_(boiler_temperature|teplota_bojleru)$/.test(slug)) assign("boiler_temp");
         else if (tk === "accumulation_temperature" || /_(accumulation_temperature|teplota_akumulace)$/.test(slug)) assign("acc_temp");
+        else if (tk === "compressor_frequency" || icon === "mdi:engine" || /compressor_frequency|frekvence_kompresoru/.test(slug)) assign("compressor_freq");
         else if (tk === "last_data" || dc === "timestamp") assign("last_data");
       } else if (domain === "binary_sensor") {
         if (tk === "heating_on" || /_(heating_on|topeni)$/.test(slug)) assign("heating_on_bin");
         else if (tk === "boiler_on" || /_(boiler_on|ohrev_bojleru)$/.test(slug)) assign("boiler_on_bin");
         else if (tk === "mode_equitherm" || /_(mode_equitherm|ekvitermni_rezim)$/.test(slug)) assign("mode_eq_bin");
+        else if (tk === "compressor_running" || icon === "mdi:fan" || /compressor_running|kompresor_bezi/.test(slug)) assign("compressor_running");
         else if (tk === "settings_pending" || dc === "running" || /settings_pending|ceka_na_potvrzeni/.test(slug)) assign("pending");
       } else if (domain === "select") {
         if (tk === "heating_mode" || icon === "mdi:heating-coil" || /heating_mode|rezim_vytapeni/.test(slug)) assign("heating_mode");
@@ -981,28 +987,55 @@ class TngAirHeatPumpCard extends HTMLElement {
       heatingActive,
       boilerActive,
       isEquitherm,
+      hasCompressorInfo,
+      isCompressorRunning,
+      compFreq,
+      boilerDemand,
     } = data;
 
-    const fanActive = heatingActive || boilerActive;
-    const heatStroke = heatingActive ? "#f97316" : "var(--divider-color, #475569)";
-    const boilerStroke = boilerActive ? "#38bdf8" : "var(--divider-color, #475569)";
+    const fanActive = hasCompressorInfo
+      ? isCompressorRunning
+      : heatingActive || boilerActive;
+    const boilerFlowActive = hasCompressorInfo
+      ? isCompressorRunning &&
+        boilerActive &&
+        boilerDemand &&
+        (boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint)
+      : boilerActive;
+    const accFlowActive = hasCompressorInfo
+      ? isCompressorRunning && heatingActive && !boilerFlowActive
+      : heatingActive;
+    const houseFlowActive = hasCompressorInfo
+      ? heatingActive &&
+        (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1)
+      : heatingActive;
+
+    const heatStroke = accFlowActive ? "#f97316" : "var(--divider-color, #475569)";
+    const houseStroke = houseFlowActive ? "#f97316" : "var(--divider-color, #475569)";
+    const boilerStroke = boilerFlowActive ? "#38bdf8" : "var(--divider-color, #475569)";
     const effectiveTargetWater =
       eqTargetWater ?? interpolateCurve(airTemp, this._readLiveCurve());
     const accSubtitle = isEquitherm
       ? `${t(lang, "sch_eq_target")}: ${fmtTemp(effectiveTargetWater)}`
       : `${t(lang, "sch_water_target")}: ${fmtTemp(waterSetpoint ?? waterTemp, 0)}`;
+    const compBadge = hasCompressorInfo
+      ? isCompressorRunning
+        ? t(lang, "sch_comp_run", { f: compFreq ?? 1 })
+        : t(lang, "sch_comp_idle")
+      : "";
 
     return `
       <div class="schematic-wrap">
         <svg viewBox="0 0 460 172" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
           <!-- Outdoor unit -->
-          <rect x="6" y="38" width="96" height="96" rx="12" class="sch-box ${fanActive ? "sch-active" : ""}" />
-          <circle cx="54" cy="72" r="20" class="sch-fan-ring" />
-          <g class="sch-fan ${fanActive ? "spinning" : ""}" style="transform-origin: 54px 72px">
-            <path d="M54 72 C48 58, 60 56, 54 72 C68 66, 70 78, 54 72 C60 86, 48 88, 54 72 C40 78, 38 66, 54 72 Z" fill="currentColor" />
+          <rect x="6" y="24" width="96" height="124" rx="12" class="sch-box ${fanActive ? "sch-active" : ""}" />
+          <circle cx="54" cy="60" r="20" class="sch-fan-ring" />
+          <g class="sch-fan ${fanActive ? "spinning" : ""}" style="transform-origin: 54px 60px">
+            <path d="M54 60 C48 46, 60 44, 54 60 C68 54, 70 66, 54 60 C60 74, 48 76, 54 60 C40 66, 38 54, 54 60 Z" fill="currentColor" />
           </g>
-          <text x="54" y="109" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
-          <text x="54" y="125" class="sch-val">${fmtTemp(airTemp)}</text>
+          <text x="54" y="96" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
+          <text x="54" y="114" class="sch-val">${fmtTemp(airTemp)}</text>
+          ${compBadge ? `<text x="54" y="134" class="sch-sub ${fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
 
           <!-- Pipe Outdoor -> 3-way valve -->
           <line x1="102" y1="86" x2="128" y2="86" stroke="${fanActive ? "#22c55e" : "var(--divider-color, #475569)"}" stroke-width="3" class="${fanActive ? "flow-line" : ""}" />
@@ -1016,22 +1049,22 @@ class TngAirHeatPumpCard extends HTMLElement {
           <text x="146" y="117" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
 
           <!-- Upper branch: 3-way valve -> Accumulation -->
-          <path d="M146 68 L146 46 L194 46" fill="none" stroke="${heatStroke}" stroke-width="3" class="${heatingActive ? "flow-line" : ""}" />
-          <rect x="194" y="10" width="118" height="72" rx="12" class="sch-box ${heatingActive ? "sch-heat-on" : ""}" />
+          <path d="M146 68 L146 46 L194 46" fill="none" stroke="${heatStroke}" stroke-width="3" class="${accFlowActive ? "flow-line" : ""}" />
+          <rect x="194" y="10" width="118" height="72" rx="12" class="sch-box ${accFlowActive ? "sch-heat-on" : ""}" />
           <text x="253" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
           <text x="253" y="50" class="sch-val-lg">${fmtTemp(accTemp)}</text>
           <text x="253" y="69" class="sch-sub">${escapeHtml(accSubtitle)}</text>
 
           <!-- Pipe Accumulation -> House / Heating -->
-          <line x1="312" y1="46" x2="342" y2="46" stroke="${heatStroke}" stroke-width="3" class="${heatingActive ? "flow-line" : ""}" />
-          <rect x="342" y="10" width="112" height="72" rx="12" class="sch-box ${heatingActive ? "sch-heat-on" : ""}" />
+          <line x1="312" y1="46" x2="342" y2="46" stroke="${houseStroke}" stroke-width="3" class="${houseFlowActive ? "flow-line" : ""}" />
+          <rect x="342" y="10" width="112" height="72" rx="12" class="sch-box ${houseFlowActive ? "sch-heat-on" : ""}" />
           <text x="398" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
           <text x="398" y="50" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
           <text x="398" y="69" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
 
           <!-- Lower branch: 3-way valve -> Boiler -->
-          <path d="M146 104 L146 129 L194 129" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerActive ? "flow-line" : ""}" />
-          <rect x="194" y="96" width="118" height="66" rx="12" class="sch-box ${boilerActive ? "sch-boiler-on" : ""}" />
+          <path d="M146 104 L146 129 L194 129" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerFlowActive ? "flow-line" : ""}" />
+          <rect x="194" y="96" width="118" height="66" rx="12" class="sch-box ${boilerFlowActive ? "sch-boiler-on" : ""}" />
           <text x="253" y="114" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
           <text x="253" y="135" class="sch-val">${fmtTemp(boilerTemp)}</text>
           <text x="253" y="152" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
@@ -1321,6 +1354,17 @@ class TngAirHeatPumpCard extends HTMLElement {
     const isVacation = presetMode === "vacation" || this._st("vacation_sw")?.state === "on";
     const lastDataIso = this._st("last_data")?.state;
 
+    const compFreq = numVal(this._st("compressor_freq"));
+    const compRunningBin = this._st("compressor_running");
+    const hasCompressorInfo = compRunningBin !== null || compFreq !== null;
+    const isCompressorRunning = hasCompressorInfo
+      ? compRunningBin?.state === "on" || (compFreq !== null && compFreq > 0)
+      : false;
+    const boilerDemand =
+      compRunningBin?.attributes?.boiler_demand !== undefined
+        ? Boolean(compRunningBin.attributes.boiler_demand)
+        : boilerActive;
+
     let statusText = t(lang, "status_idle");
     let statusClass = "status-idle";
     if (isVacation) {
@@ -1329,6 +1373,25 @@ class TngAirHeatPumpCard extends HTMLElement {
     } else if (!heatingSwOn && !boilerActive) {
       statusText = t(lang, "status_off");
       statusClass = "status-off";
+    } else if (hasCompressorInfo) {
+      const heatingBoilerNow =
+        isCompressorRunning &&
+        boilerActive &&
+        boilerDemand &&
+        (boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint);
+      const heatingHouseNow =
+        heatingActive &&
+        (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1);
+      if (heatingBoilerNow && heatingHouseNow) {
+        statusText = t(lang, "status_heat_boiler");
+        statusClass = "status-heat";
+      } else if (heatingBoilerNow) {
+        statusText = t(lang, "status_boiler");
+        statusClass = "status-boiler";
+      } else if (isCompressorRunning && heatingActive) {
+        statusText = t(lang, "status_heat");
+        statusClass = "status-heat";
+      }
     } else if (heatingActive && boilerActive) {
       statusText = t(lang, "status_heat_boiler");
       statusClass = "status-heat";
@@ -1353,6 +1416,10 @@ class TngAirHeatPumpCard extends HTMLElement {
       heatingActive,
       boilerActive,
       isEquitherm,
+      hasCompressorInfo,
+      isCompressorRunning,
+      compFreq,
+      boilerDemand,
     };
 
     const onOff = (flag) => t(lang, flag ? "on" : "off");
@@ -1592,6 +1659,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       .sch-sub { font-size: 9.5px; fill: var(--secondary-text-color); text-anchor: middle; }
       .sch-valve { stroke: var(--divider-color, rgba(148, 163, 184, 0.45)); }
       .sch-valve-lbl { font-size: 7.5px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.03em; }
+      .sch-comp-on { fill: #22c55e; font-weight: 600; }
 
       .thermostat-bar {
         display: flex;
