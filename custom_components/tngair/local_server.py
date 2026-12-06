@@ -14,13 +14,28 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api.protocol import FRAME_LEN
+from .api.protocol import (
+    FRAME_LEN,
+    HANDSHAKE_WRITE,
+    decode_frame,
+    encode_frame,
+)
 from .const import HYBRID_FORWARD_TIMEOUT, MODE_HYBRID
 
 _LOGGER = logging.getLogger(__name__)
 
 _HTTP_READ_TIMEOUT = 10.0
-_LOCAL_RESPONSE_DELAY = 0.05  # Match ~35-50 ms cloud turnaround so MCU is ready to RX.
+_LOCAL_RESPONSE_DELAY = 0.035  # Match ~35 ms cloud turnaround.
+
+# Diagnostic variants for the N-th transmission of a pending local command:
+# attempt -> (delay_s, fixed XOR key or None for random).  Attempt 1 is
+# "cloud assisted" (cloud's key + cloud's timing) in hybrid mode.
+_ATTEMPT_VARIANTS: dict[int, tuple[float, int | None]] = {
+    2: (0.035, 0x93),
+    3: (0.035, None),
+    4: (0.0, 0x93),
+    5: (0.12, None),
+}
 _MAX_HEADER_BYTES = 8192
 _MAX_BODY_BYTES = 65536
 _STATUS_REASONS: dict[int, str] = {
@@ -96,7 +111,7 @@ class TngAirLocalServer:
         mode: str,
         cloud_ip: str,
         enable_https_relay: bool,
-        on_frame: Callable[[str, bytes], Awaitable[tuple[bytes, bool]]],
+        on_frame: Callable[[str, bytes], Awaitable[tuple[bytes, bool, int]]],
         software_cache: dict[str, dict[str, Any]],
         on_software_cache_update: Callable[[], Awaitable[None]],
     ) -> None:
@@ -329,7 +344,7 @@ class TngAirLocalServer:
             )
 
         try:
-            local_rsp_raw, should_forward = await self._on_frame(device_id, raw)
+            rsp_plain, should_forward, attempt = await self._on_frame(device_id, raw)
         except ValueError as err:
             _LOGGER.warning("Invalid frame from %s: %s", device_id, err)
             return build_http11_response(
@@ -343,9 +358,50 @@ class TngAirLocalServer:
             if upstream_body is not None:
                 return build_comm_response(upstream_body)
 
-        await asyncio.sleep(_LOCAL_RESPONSE_DELAY)
-        hex_payload = f'"{local_rsp_raw.hex().upper()}"'.encode("ascii")
-        return build_comm_response(hex_payload)
+        if attempt == 1 and self._mode == MODE_HYBRID and self._cloud_ip:
+            assisted = await self._cloud_assisted_response(
+                device_id, raw, rsp_plain
+            )
+            if assisted is not None:
+                return assisted
+            attempt = 2
+
+        delay, key = _ATTEMPT_VARIANTS.get(attempt, (_LOCAL_RESPONSE_DELAY, None))
+        if delay:
+            await asyncio.sleep(delay)
+        frame = encode_frame(rsp_plain, key)
+        if attempt:
+            _LOGGER.info(
+                "Local response for %s: attempt=%s delay=%.0fms k=%#04x",
+                device_id,
+                attempt,
+                delay * 1000,
+                decode_frame(frame)[1],
+            )
+        return build_comm_response(f'"{frame.hex().upper()}"'.encode("ascii"))
+
+    async def _cloud_assisted_response(
+        self, device_id: str, raw: bytes, rsp_plain: bytes
+    ) -> bytes | None:
+        """Answer with our command encoded using the cloud's key and timing."""
+        upstream = await self._forward_comm(device_id, raw)
+        if upstream is None:
+            return None
+        try:
+            hex_text = upstream.decode("ascii").strip().strip('"')
+            cloud_plain, cloud_key = decode_frame(bytes.fromhex(hex_text))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if cloud_plain[48] == HANDSHAKE_WRITE:
+            _LOGGER.info("Cloud has its own pending write for %s; passing it through", device_id)
+            return build_comm_response(upstream)
+        frame = encode_frame(rsp_plain, cloud_key)
+        _LOGGER.info(
+            "Local response for %s: attempt=1 cloud-assisted k=%#04x",
+            device_id,
+            cloud_key,
+        )
+        return build_comm_response(f'"{frame.hex().upper()}"'.encode("ascii"))
 
     async def _forward_comm(self, device_id: str, raw: bytes) -> bytes | None:
         """Forward a 130B frame directly to explicit cloud_ip (never DNS)."""

@@ -32,7 +32,6 @@ from .api import (
     build_response_plain,
     decode_frame,
     decode_telemetry,
-    encode_frame,
 )
 from .api.protocol import HANDSHAKE_CONFIRMED, HANDSHAKE_IDLE
 from .const import (
@@ -413,8 +412,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
     async def _async_handle_local_frame(
         self, device_id: str, raw: bytes
-    ) -> tuple[bytes, bool]:
-        """Decode an incoming 130B frame, push to HA, and return ``(rsp_raw, forward)``."""
+    ) -> tuple[bytes, bool, int]:
+        """Decode a 130B frame, push to HA, return ``(rsp_plain, forward, attempt)``.
+
+        ``attempt`` is 0 for plain responses and N (1-based) when the N-th
+        transmission of a pending local command is being sent.
+        """
         req_plain, _ = decode_frame(raw)
         telemetry = decode_telemetry(req_plain)
         now_local = dt_util.now()
@@ -428,6 +431,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         should_forward = True
         command_to_send: LocalCommand | None = None
         state_changed = False
+        attempt = 0
 
         async with self._lock_for(hp_hash):
             pending_cmd = self._pending_local.get(hp_hash)
@@ -439,8 +443,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     # ACK our local command with flag48=0 without confusing cloud.
                     should_forward = False
                     _LOGGER.info(
-                        "Heat pump %s confirmed local command (flag48=1 -> ACK 0)",
+                        "Heat pump %s confirmed local command after %s attempt(s) "
+                        "(rx flag48=1, day=%s, night=%s -> ACK 0)",
                         hp_hash,
+                        pending_cmd.sent_cycles,
+                        telemetry.day_temperature,
+                        telemetry.night_temperature,
                     )
             elif (
                 telemetry.handshake_flag == HANDSHAKE_IDLE
@@ -464,11 +472,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     pending_cmd.state = "sent"
                     pending_cmd.sent_cycles += 1
                     should_forward = False
+                    attempt = pending_cmd.sent_cycles
                     _LOGGER.info(
-                        "Sending local command to %s (attempt %s/%s, flag48=2): %s",
+                        "Sending local command to %s (attempt %s/%s, flag48=2; "
+                        "pump rx flag48=%s, day=%s, night=%s): %s",
                         hp_hash,
                         pending_cmd.sent_cycles,
                         LOCAL_PENDING_MAX_CYCLES,
+                        telemetry.handshake_flag,
+                        telemetry.day_temperature,
+                        telemetry.night_temperature,
                         _format_local_command(command_to_send),
                     )
 
@@ -523,7 +536,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             )
         )
 
-        return encode_frame(rsp_plain), should_forward
+        return rsp_plain, should_forward, attempt
 
     # --- Cloud polling & auth ---------------------------------------------
 
