@@ -80,6 +80,8 @@ Samotná integrace **nemá žádné externí závislosti** (`requirements: []`).
 
 ## Zjištěný protokol
 
+> Detailní dokumentace dekódovaného 130B lokálního binárního protokolu (mapa bajtů `plain[0..127]`, CRC-16-MODBUS, zachycené rámce z komunikace a poznámky k ladění lokálního zápisu) je v samostatném souboru [`docs/binary_protocol.md`](docs/binary_protocol.md).
+
 Portál je **ASP.NET Web Forms** (IIS, `__VIEWSTATE` postbacky). Data ale tečou čistě:
 
 ### Přihlášení
