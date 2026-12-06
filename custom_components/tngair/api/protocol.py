@@ -156,12 +156,12 @@ class LocalTelemetry:
         last_data: datetime | None = None,
     ) -> HeatPumpSnapshot:
         """Build a ``HeatPumpSnapshot`` compatible with existing HA entities."""
-        curve = {
-            k: float(v)
-            for k, v in (
-                self.active_equitherm_curve or self.custom_equitherm_curve
-            ).items()
-        }
+        raw_curve = (
+            self.active_equitherm_curve
+            if any(self.active_equitherm_curve.values())
+            else self.custom_equitherm_curve
+        )
+        curve = {k: float(v) for k, v in raw_curve.items()}
         return HeatPumpSnapshot(
             hash=hp_hash,
             heat_pump_id=0,
@@ -215,17 +215,28 @@ class LocalTelemetry:
         mac: str,
         pending: bool = False,
         default_pool_temp: int = 37,
+        existing_basic: BasicSettings | None = None,
     ) -> BasicSettings:
         """Build a ``BasicSettings`` compatible with existing HA entities."""
         curve = self.custom_equitherm_curve or self.active_equitherm_curve
+        prev_body = existing_basic.body if existing_basic else {}
+        prev_heat = prev_body.get("HeatSet") or {}
+        prev_ext = prev_heat.get("ExtendedHeatSet") or {
+            "Regulation": 3,
+            "LeadingThermostat": 1,
+        }
+        prev_pool = prev_body.get("PoolSet") or {"Pool": False, "Boost": False}
+        effective_mac = (
+            existing_basic.mac if existing_basic and existing_basic.mac else mac
+        )
         body: dict[str, Any] = {
             "HeatSet": {
                 "Heat": self.heating_on,
                 "HeatingMode": 1 if self.mode_equitherm else 0,
-                "EquitCurve": 6,
+                "EquitCurve": prev_heat.get("EquitCurve", 6),
                 "Boost": self.heating_boost,
-                "EmergencyMode": False,
-                "ExtendedHeatSet": {"Regulation": 3, "LeadingThermostat": 1},
+                "EmergencyMode": bool(prev_heat.get("EmergencyMode", False)),
+                "ExtendedHeatSet": dict(prev_ext),
             },
             "HeatTemp_Const": self.heating_temp_const,
             "HeatTempEqCustom_P20": curve.get("P20", 26),
@@ -239,13 +250,13 @@ class LocalTelemetry:
                 "Sensor": self.boiler_sensor,
             },
             "BoilerTemp": self.boiler_temp,
-            "PoolSet": {"Pool": False, "Boost": False},
+            "PoolSet": dict(prev_pool),
             "PoolTemp": self.pool_temp or default_pool_temp,
-            "AccSecure": True,
+            "AccSecure": bool(prev_body.get("AccSecure", True)),
         }
         return BasicSettings(
             heat_pump_hash=hp_hash,
-            mac=mac,
+            mac=effective_mac,
             body=body,
             pending=pending,
         )

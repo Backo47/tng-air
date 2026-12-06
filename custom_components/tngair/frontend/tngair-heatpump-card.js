@@ -1351,12 +1351,16 @@ class TngAirHeatPumpCard extends HTMLElement {
 
     const compFreq = numVal(this._st("compressor_freq"));
     const compRunningBin = this._st("compressor_running");
-    const hasCompressorInfo = compRunningBin !== null || compFreq !== null;
+    const compBinAvail =
+      compRunningBin !== null &&
+      compRunningBin.state !== "unavailable" &&
+      compRunningBin.state !== "unknown";
+    const hasCompressorInfo = compBinAvail || compFreq !== null;
     const isCompressorRunning = hasCompressorInfo
-      ? compRunningBin?.state === "on" || (compFreq !== null && compFreq > 0)
+      ? (compBinAvail && compRunningBin.state === "on") || (compFreq !== null && compFreq > 0)
       : false;
     const boilerDemand =
-      compRunningBin?.attributes?.boiler_demand !== undefined
+      compBinAvail && compRunningBin.attributes?.boiler_demand !== undefined
         ? Boolean(compRunningBin.attributes.boiler_demand)
         : boilerActive;
 

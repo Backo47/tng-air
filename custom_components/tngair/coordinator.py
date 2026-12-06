@@ -373,7 +373,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
     # --- Local frame handling ---------------------------------------------
 
-    def _resolve_local_pump(self, device_id: str) -> tuple[str, str]:
+    def _resolve_local_pump(self, device_id: str) -> tuple[str, str] | None:
         """Resolve ``(hp_hash, mac)`` for an incoming local device_id."""
         mac = (
             device_id[-12:].upper()
@@ -383,21 +383,30 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
         hp_hash = self._mac_to_hash.get(mac)
         if hp_hash is None:
-            # Preserve existing cloud device unique_id when migrating cloud -> local.
-            dev_reg = dr.async_get(self.hass)
-            entry_devices = dr.async_entries_for_config_entry(
-                dev_reg, self.entry.entry_id
-            )
-            tng_hashes = [
-                ident
-                for dev in entry_devices
-                for dom, ident in dev.identifiers
-                if dom == DOMAIN
-            ]
-            if len(tng_hashes) == 1:
-                hp_hash = tng_hashes[0]
+            if self.data and len(self.data.snapshots) == 1:
+                hp_hash = next(iter(self.data.snapshots))
+            elif len(self._known_pumps) == 1:
+                hp_hash = next(iter(self._known_pumps))
             else:
-                hp_hash = device_id
+                # Preserve existing cloud device unique_id when migrating cloud -> local.
+                dev_reg = dr.async_get(self.hass)
+                entry_devices = dr.async_entries_for_config_entry(
+                    dev_reg, self.entry.entry_id
+                )
+                tng_hashes = [
+                    ident
+                    for dev in entry_devices
+                    for dom, ident in dev.identifiers
+                    if dom == DOMAIN
+                ]
+                if len(tng_hashes) == 1:
+                    hp_hash = tng_hashes[0]
+                elif self.connection_mode == MODE_LOCAL_READ_CLOUD_WRITE:
+                    # Cloud snapshot has not finished loading yet; forward without
+                    # creating a temporary duplicate device under device_id.
+                    return None
+                else:
+                    hp_hash = device_id
             self._mac_to_hash[mac] = hp_hash
             self._local_dirty = True
 
@@ -415,13 +424,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 "thermostat_id": next_tid,
             }
             self._local_dirty = True
+            meta = self._known_pumps[hp_hash]
         else:
-            if meta.get("mac") != mac or meta.get("device_id") != device_id:
+            if not meta.get("mac"):
                 meta["mac"] = mac
+                self._local_dirty = True
+            if meta.get("device_id") != device_id:
                 meta["device_id"] = device_id
                 self._local_dirty = True
 
-        return hp_hash, mac
+        return hp_hash, str(meta.get("mac") or mac)
 
     async def _async_handle_local_frame(
         self, device_id: str, raw: bytes
@@ -432,7 +444,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         now_local = dt_util.now()
         now_utc = dt_util.utcnow()
 
-        hp_hash, mac = self._resolve_local_pump(device_id)
+        resolved = self._resolve_local_pump(device_id)
+        if resolved is None:
+            rsp_plain = build_response_plain(
+                req_plain,
+                now_local,
+                None,
+                default_pool_temp=DEFAULT_POOL_TEMP,
+            )
+            return encode_frame(rsp_plain), True
+        hp_hash, mac = resolved
         meta = self._known_pumps[hp_hash]
         thermostat_id = int(meta.get("thermostat_id") or 1)
         description = str(meta.get("description") or "TnG-Air")
@@ -515,6 +536,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
         existing_ts = thermostats.get(thermostat_id)
         existing_weekly = existing_ts.weekly if existing_ts else None
+        existing_basic = basic_settings.get(hp_hash)
 
         snapshots[hp_hash] = telemetry.to_snapshot(
             hp_hash,
@@ -533,6 +555,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             mac=mac,
             pending=is_pending,
             default_pool_temp=DEFAULT_POOL_TEMP,
+            existing_basic=existing_basic,
         )
         local_telemetry[hp_hash] = telemetry
 
@@ -655,6 +678,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             else:
                 thermostats[tid] = res
 
+        for hp_hash, snap in snapshots.items():
+            meta = self._known_pumps.setdefault(hp_hash, {})
+            if meta.get("description") != snap.description:
+                meta["description"] = snap.description
+                self._local_dirty = True
+            tid = snap.raw.get("ThermostatId")
+            if tid and meta.get("thermostat_id") != tid:
+                meta["thermostat_id"] = tid
+                self._local_dirty = True
+
         basic_settings: dict[str, BasicSettings] = {}
         for hp_hash, res in zip(hp_hashes, basic_results):
             if isinstance(res, Exception):
@@ -663,16 +696,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 basic_settings[hp_hash] = res
                 if res.mac:
                     mac_u = res.mac.upper()
-                    snap = snapshots.get(hp_hash)
                     if self._mac_to_hash.get(mac_u) != hp_hash:
                         self._mac_to_hash[mac_u] = hp_hash
                         self._local_dirty = True
                     meta = self._known_pumps.setdefault(hp_hash, {})
-                    if snap:
-                        meta["description"] = snap.description
-                        if tid := snap.raw.get("ThermostatId"):
-                            meta["thermostat_id"] = tid
-                    meta["mac"] = mac_u
+                    if meta.get("mac") != mac_u:
+                        meta["mac"] = mac_u
+                        self._local_dirty = True
 
         if self._local_dirty:
             await self._async_save_local_state(force=True)

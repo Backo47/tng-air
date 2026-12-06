@@ -247,6 +247,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bo
                 f"{coordinator.local_host}:{coordinator.local_port}: {err}"
             ) from err
 
+    try:
+        await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
+
+        await async_register_frontend(hass)
+        _register_services(hass)
+
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await coordinator.async_shutdown()
+        raise
+
+    if coordinator.is_local_mode:
+
         async def _async_stop_local(_event: Event) -> None:
             await coordinator.async_shutdown()
 
@@ -254,13 +268,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bo
             hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_local)
         )
 
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
-
-    await async_register_frontend(hass)
-    _register_services(hass)
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 

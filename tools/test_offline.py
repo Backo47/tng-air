@@ -375,13 +375,52 @@ def main() -> None:
     check("vacation boiler_on==False", vac_tel.boiler_on, False)
 
     # Bridge methods to HA models
-    snap_loc = t2.to_snapshot("581cfc0fe7e32a21", last_data=sat_dt)
-    ts_loc = t2.to_thermostat("581cfc0fe7e32a21", pending=False)
-    bs_loc = t2.to_basic_settings("581cfc0fe7e32a21", mac="FC0FE7E32A21", pending=False)
+    snap_loc = t2.to_snapshot("0000aabbccddeeff", last_data=sat_dt)
+    ts_loc = t2.to_thermostat("0000aabbccddeeff", pending=False)
+    bs_loc = t2.to_basic_settings("0000aabbccddeeff", mac="AABBCCDDEEFF", pending=False)
     check("bridge snap air", snap_loc.air_temperature, -3.6)
     check("bridge ts day", ts_loc.day_temperature, 21.5)
     check("bridge bs equit_curve", bs_loc.equit_curve, 6)
     check("bridge bs curve P0", bs_loc.equitherm_curve["P0"], 38)
+
+    bs_cloud = BasicSettings.from_body(
+        "0000aabbccddeeff",
+        "CLOUDMAC1234",
+        {
+            "HeatSet": {
+                "Heat": False,
+                "HeatingMode": 1,
+                "EquitCurve": 3,
+                "Boost": False,
+                "EmergencyMode": True,
+                "ExtendedHeatSet": {"Regulation": 2, "LeadingThermostat": 0},
+            },
+            "HeatTemp_Const": 35,
+            "HeatTempEqCustom_P20": 26,
+            "HeatTempEqCustom_P10": 31,
+            "HeatTempEqCustom_P0": 34,
+            "HeatTempEqCustom_M10": 37,
+            "HeatTempEqCustom_M20": 39,
+            "BoilerSet": {"Boiler": True, "Boost": False, "Sensor": True},
+            "BoilerTemp": 45,
+            "PoolSet": {"Pool": True, "Boost": False},
+            "PoolTemp": 30,
+            "AccSecure": False,
+        },
+    )
+    bs_merged = t2.to_basic_settings(
+        "0000aabbccddeeff",
+        mac="AABBCCDDEEFF",
+        pending=False,
+        existing_basic=bs_cloud,
+    )
+    check("merge preserves equit_curve", bs_merged.equit_curve, 3)
+    check("merge preserves emergency_mode", bs_merged.emergency_mode, True)
+    check("merge preserves pool_on", bs_merged.pool_on, True)
+    check("merge preserves acc_secure", bs_merged.acc_secure, False)
+    check("merge preserves cloud mac", bs_merged.mac, "CLOUDMAC1234")
+    check("merge updates boiler_temp from telemetry", bs_merged.boiler_temp, t2.boiler_temp)
+    check("merge updates heating_on from telemetry", bs_merged.heating_on, t2.heating_on)
 
     print()
     if failures:

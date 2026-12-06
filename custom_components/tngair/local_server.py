@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import socket
 from collections.abc import Awaitable, Callable
 from email.utils import formatdate
@@ -27,6 +28,7 @@ _HTTP_READ_TIMEOUT = 10.0
 _LOCAL_RESPONSE_DELAY = 0.035  # Match ~35 ms cloud turnaround.
 _MAX_HEADER_BYTES = 8192
 _MAX_BODY_BYTES = 65536
+_SAFE_PATH_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _STATUS_REASONS: dict[int, str] = {
     200: "OK",
     204: "No Content",
@@ -41,6 +43,11 @@ def _format_ip_url(ip: str, port: int = 80) -> str:
     """Format an explicit IP literal for HTTP URLs (no DNS lookup)."""
     host = f"[{ip}]" if ":" in ip and not ip.startswith("[") else ip
     return f"http://{host}:{port}"
+
+
+def _is_safe_segment(seg: str) -> bool:
+    """Return True if a single URL path segment contains only safe identifier chars."""
+    return bool(_SAFE_PATH_SEG_RE.fullmatch(seg)) and seg not in (".", "..")
 
 
 def build_http11_response(
@@ -279,14 +286,28 @@ class TngAirLocalServer:
                 and segs[0].lower() == "api"
                 and segs[1].lower() == "communication"
             ):
-                resp_bytes = await self._handle_comm(segs[2], body)
+                if _is_safe_segment(segs[2]):
+                    resp_bytes = await self._handle_comm(segs[2], body)
+                else:
+                    resp_bytes = build_http11_response(
+                        400,
+                        b"Invalid path segment",
+                        content_type="text/plain; charset=utf-8",
+                    )
             elif (
                 method == "GET"
                 and len(segs) == 4
                 and segs[0].lower() == "api"
                 and segs[1].lower() == "software_eth"
             ):
-                resp_bytes = await self._handle_software(segs[2], segs[3])
+                if _is_safe_segment(segs[2]) and _is_safe_segment(segs[3]):
+                    resp_bytes = await self._handle_software(segs[2], segs[3])
+                else:
+                    resp_bytes = build_http11_response(
+                        400,
+                        b"Invalid path segment",
+                        content_type="text/plain; charset=utf-8",
+                    )
             else:
                 resp_bytes = build_http11_response(
                     404,
