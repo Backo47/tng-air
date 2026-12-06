@@ -16,6 +16,29 @@
           "password": "Heslo"
         }
       },
+      "local_read_cloud_write": {
+        "title": "Lokální čtení + Cloud ovládání",
+        "description": "Čte podrobné minutové stavy (včetně frekvence kompresoru a provozních teplot) lokálně od čerpadla a příkazy zapisuje spolehlivě přes cloud tngsmart.cz.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo",
+          "local_host": "Adresa pro naslouchání",
+          "local_port": "HTTP port",
+          "cloud_ip": "IP adresa cloudu tngsmart.cz",
+          "enable_https_relay": "Povolit HTTPS TCP relay (port 443 → cloud)"
+        },
+        "data_description": {
+          "cloud_ip": "Přímá IPv4/IPv6 adresa serveru tngsmart.cz (nikdy ne hostname, aby nevznikla DNS smyčka).",
+          "enable_https_relay": "Přeposílací tunel na portu 443 pro webové požadavky a prohlížeče, pokud je tngsmart.cz přesměrovaný na IP HA."
+        }
+      },
+      "wip_warning": {
+        "title": "Upozornění – rozpracovaný režim (work in progress)",
+        "description": "Tento režim komunikace zatím nefunguje plnohodnotně – data z čerpadla se načítají lokálně, ale odesílání příkazů čerpadlu v tomto režimu aktuálně nefunguje. Pokud potřebujete funkční čtení i ovládání, zvolte režim „Lokální čtení + Cloud ovládání“.",
+        "data": {
+          "acknowledge_wip": "Rozumím, že lokální odesílání příkazů zatím nefunguje"
+        }
+      },
       "local": {
         "title": "Lokální server (Local Push / Hybrid)",
         "description": "Spustí lokální HTTP server pro příjem minutových dat přímo z čerpadla (vyžaduje DNS přesměrování tngsmart.cz na IP Home Assistantu).",
@@ -50,7 +73,8 @@
     "error": {
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
-      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno)."
+      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
+      "must_acknowledge": "Pro pokračování musíte potvrdit, že rozumíte."
     },
     "abort": {
       "already_configured": "Tato konfigurace už je přidaná.",
@@ -62,8 +86,9 @@
     "connection_mode": {
       "options": {
         "cloud": "Cloud (tngsmart.cz)",
-        "hybrid": "Hybridní (Local-First Proxy)",
-        "local_offline": "Lokální offline (100 % bez internetu)"
+        "local_read_cloud_write": "Lokální čtení + Cloud ovládání",
+        "hybrid": "Hybridní (Local-First Proxy) - work in progress",
+        "local_offline": "Lokální offline (100 % bez internetu) - work in progress"
       }
     }
   },
@@ -242,6 +267,29 @@
           "scan_interval": "Jak často se HA ptá portálu tngsmart.cz na nové hodnoty."
         }
       },
+      "local_read_cloud_write": {
+        "title": "Nastavení režimu Lokální čtení + Cloud ovládání",
+        "description": "Čte podrobné minutové stavy (včetně frekvence kompresoru a provozních teplot) lokálně od čerpadla a příkazy zapisuje přes cloud tngsmart.cz.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo",
+          "local_host": "Adresa pro naslouchání",
+          "local_port": "HTTP port",
+          "cloud_ip": "IP adresa cloudu tngsmart.cz",
+          "enable_https_relay": "Povolit HTTPS TCP relay (port 443 → cloud)"
+        },
+        "data_description": {
+          "cloud_ip": "Přímá IPv4/IPv6 adresa serveru tngsmart.cz (nikdy ne hostname, aby nevznikla DNS smyčka).",
+          "enable_https_relay": "Přeposílací tunel na portu 443 pro webové požadavky a prohlížeče, pokud je tngsmart.cz přesměrovaný na IP HA."
+        }
+      },
+      "wip_warning": {
+        "title": "Upozornění – rozpracovaný režim (work in progress)",
+        "description": "Tento režim komunikace zatím nefunguje plnohodnotně – data z čerpadla se načítají lokálně, ale odesílání příkazů čerpadlu v tomto režimu aktuálně nefunguje. Pokud potřebujete funkční čtení i ovládání, zvolte režim „Lokální čtení + Cloud ovládání“.",
+        "data": {
+          "acknowledge_wip": "Rozumím, že lokální odesílání příkazů zatím nefunguje"
+        }
+      },
       "local": {
         "title": "Nastavení lokálního / hybridního režimu",
         "data": {
@@ -258,7 +306,8 @@
     "error": {
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
-      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno)."
+      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
+      "must_acknowledge": "Pro pokračování musíte potvrdit, že rozumíte."
     }
   },
   "exceptions": {
