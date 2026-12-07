@@ -8,6 +8,7 @@ import logging
 import re
 import socket
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from email.utils import formatdate
 from typing import Any
 
@@ -15,7 +16,14 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api.protocol import FRAME_LEN
+from .api.protocol import (
+    FRAME_LEN,
+    HANDSHAKE_IDLE,
+    HANDSHAKE_WRITE,
+    MUTATION_NONE,
+    decode_frame,
+    mutate_frame,
+)
 from .const import (
     HYBRID_FORWARD_TIMEOUT,
     MODE_HYBRID,
@@ -37,6 +45,20 @@ _STATUS_REASONS: dict[int, str] = {
     413: "Payload Too Large",
     500: "Internal Server Error",
 }
+
+
+@dataclass
+class LocalDiagnostics:
+    """Runtime switches for reverse-engineering experiments (not persisted)."""
+
+    raw_log: bool = False
+    # Applied to cloud responses carrying flag48=2 while forwarding.
+    mutation: str = MUTATION_NONE
+    mutation_cycles_left: int = 0
+    # Minutes added to the time sent in locally built frames.
+    time_offset_min: int = 0
+    # One-shot 130B frame sent verbatim instead of the next response.
+    inject_frame: bytes | None = None
 
 
 def _format_ip_url(ip: str, port: int = 80) -> str:
@@ -110,6 +132,7 @@ class TngAirLocalServer:
         on_frame: Callable[[str, bytes], Awaitable[tuple[bytes, bool]]],
         software_cache: dict[str, dict[str, Any]],
         on_software_cache_update: Callable[[], Awaitable[None]],
+        diagnostics: LocalDiagnostics | None = None,
     ) -> None:
         """Initialize server configuration and callbacks."""
         self._hass = hass
@@ -121,6 +144,9 @@ class TngAirLocalServer:
         self._on_frame = on_frame
         self._software_cache = software_cache
         self._on_software_cache_update = on_software_cache_update
+        self._diag = diagnostics or LocalDiagnostics()
+        # Keys already reported at WARNING; repeats drop to DEBUG (port 80 noise).
+        self._warned: set[str] = set()
 
         self._http_server: asyncio.Server | None = None
         self._http_tasks: set[asyncio.Task[Any]] = set()
@@ -309,6 +335,14 @@ class TngAirLocalServer:
                         content_type="text/plain; charset=utf-8",
                     )
             else:
+                self._log_once(
+                    f"404 {method} {path}",
+                    "Unhandled request from %s: %s %s (%s body bytes) -> 404",
+                    writer.get_extra_info("peername"),
+                    method,
+                    path,
+                    len(body),
+                )
                 resp_bytes = build_http11_response(
                     404,
                     b"Not Found",
@@ -355,6 +389,13 @@ class TngAirLocalServer:
     async def _handle_comm(self, device_id: str, raw: bytes) -> bytes:
         """Handle ``POST /api/Communication/<device_id>`` (130B binary frame)."""
         if len(raw) != FRAME_LEN:
+            self._log_once(
+                f"len {device_id} {len(raw)}",
+                "Communication POST from %s has %s body bytes (expected %s) -> 400",
+                device_id,
+                len(raw),
+                FRAME_LEN,
+            )
             return build_http11_response(
                 400,
                 f"Expected {FRAME_LEN} bytes, got {len(raw)}".encode("utf-8"),
@@ -371,14 +412,113 @@ class TngAirLocalServer:
                 content_type="text/plain; charset=utf-8",
             )
 
+        diag = self._diag
+        # Inject only into an idle cycle: never in place of a local command or
+        # of the reply to a pump confirmation the coordinator already acted on.
+        if (
+            diag.inject_frame is not None
+            and should_forward
+            and decode_frame(raw)[0][48] == HANDSHAKE_IDLE
+        ):
+            frame = diag.inject_frame
+            diag.inject_frame = None
+            _LOGGER.warning("DIAG: sending injected frame to %s verbatim", device_id)
+            self._log_raw(device_id, raw, frame, "injected")
+            await asyncio.sleep(_LOCAL_RESPONSE_DELAY)
+            return build_comm_response(f'"{frame.hex().upper()}"'.encode("ascii"))
+
         if self._forwards_to_cloud and should_forward:
             upstream_body = await self._forward_comm(device_id, raw)
             if upstream_body is not None:
+                upstream_frame = self._parse_upstream(upstream_body)
+                mutated = self._maybe_mutate(device_id, upstream_frame)
+                if mutated is not None:
+                    self._log_raw(device_id, raw, mutated, "cloud-mutated")
+                    return build_comm_response(
+                        f'"{mutated.hex().upper()}"'.encode("ascii")
+                    )
+                if upstream_frame is None:
+                    # Not a valid 130B frame: keep the bytes the pump really got.
+                    self._log_raw(device_id, raw, upstream_body, "cloud-unparsed")
+                else:
+                    self._log_raw(device_id, raw, upstream_frame, "cloud")
                 return build_comm_response(upstream_body)
 
+        self._log_raw(device_id, raw, local_rsp_raw, "local")
         await asyncio.sleep(_LOCAL_RESPONSE_DELAY)
         hex_payload = f'"{local_rsp_raw.hex().upper()}"'.encode("ascii")
         return build_comm_response(hex_payload)
+
+    @staticmethod
+    def _parse_upstream(body: bytes) -> bytes | None:
+        """Extract the 130B frame from the cloud's ``"<hex>"`` body, if valid."""
+        try:
+            frame = bytes.fromhex(body.decode("ascii").strip().strip('"'))
+            decode_frame(frame)
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return frame
+
+    def _maybe_mutate(self, device_id: str, frame: bytes | None) -> bytes | None:
+        """Mutate a cloud write frame (flag48=2) if a diagnostic trial is active."""
+        diag = self._diag
+        if (
+            frame is None
+            or diag.mutation == MUTATION_NONE
+            or diag.mutation_cycles_left <= 0
+        ):
+            return None
+        plain, key = decode_frame(frame)
+        if plain[48] != HANDSHAKE_WRITE:
+            return None
+        try:
+            mutated = mutate_frame(frame, diag.mutation)
+        except Exception:  # noqa: BLE001 - diagnostics must never break the relay
+            _LOGGER.exception(
+                "DIAG: mutation %s failed for %s; passing cloud frame unmodified",
+                diag.mutation,
+                device_id,
+            )
+            return None
+        diag.mutation_cycles_left -= 1
+        _LOGGER.warning(
+            "DIAG: cloud write frame for %s mutated (%s): k %#04x -> %#04x, "
+            "identical=%s, cycles left=%s",
+            device_id,
+            diag.mutation,
+            key,
+            decode_frame(mutated)[1],
+            mutated == frame,
+            diag.mutation_cycles_left,
+        )
+        if diag.mutation_cycles_left <= 0:
+            _LOGGER.warning(
+                "DIAG: mutation trial for %s finished; next cloud write passes unmodified",
+                device_id,
+            )
+        return mutated
+
+    def _log_once(self, key: str, msg: str, *args: object) -> None:
+        """Log at WARNING the first time ``key`` is seen, at DEBUG afterwards."""
+        if key in self._warned or len(self._warned) >= 200:
+            _LOGGER.debug(msg, *args)
+            return
+        self._warned.add(key)
+        _LOGGER.warning(msg, *args)
+
+    def _log_raw(
+        self, device_id: str, req: bytes, rsp: bytes | None, source: str
+    ) -> None:
+        """Log both wire frames of one cycle for offline key analysis."""
+        if not self._diag.raw_log:
+            return
+        _LOGGER.info(
+            "RAW %s src=%s req=%s rsp=%s",
+            device_id,
+            source,
+            req.hex(),
+            rsp.hex() if rsp is not None else "-",
+        )
 
     async def _forward_comm(self, device_id: str, raw: bytes) -> bytes | None:
         """Forward a 130B frame directly to explicit cloud_ip (never DNS)."""

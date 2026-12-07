@@ -228,3 +228,45 @@ update_settings:
       default: false
       selector:
         boolean:
+
+set_diagnostics:
+  name: Diagnostika lokálního protokolu
+  description: Experimentální přepínače pro ladění lokálního zápisu (jen režimy s lokálním serverem). Nastavení se neukládá a po restartu HA zmizí.
+  fields:
+    raw_log:
+      name: Logovat surové rámce
+      description: Každý cyklus zapíše do logu (INFO) hex požadavku čerpadla i odeslané odpovědi.
+      selector:
+        boolean:
+    mutation:
+      name: Mutace cloudového zápisu
+      description: Upraví odpověď cloudu s flag48=2 před předáním čerpadlu. reencode_same_key = kontrola (bitově shodné), new_key = jiný XOR klíč, tweak_value = denní teplota +0,5 °C, tweak_time = minuta +1 (v :59 −1).
+      selector:
+        select:
+          options:
+            - none
+            - reencode_same_key
+            - new_key
+            - tweak_value
+            - tweak_time
+    mutation_cycles:
+      name: Počet mutovaných cyklů
+      description: Po tolika mutovaných zápisových rámcích projde další zápis z cloudu beze změny. Bez uvedení se při spuštění nové mutace použije 5; samotná hodnota upraví počet u běžící mutace.
+      selector:
+        number:
+          min: 1
+          max: 60
+          step: 1
+    time_offset_min:
+      name: Posun času (min)
+      description: Posun času v lokálně sestavených rámcích; 0 vypne. Slouží k ověření, zda čerpadlo lokální rámce vůbec zpracovává.
+      selector:
+        number:
+          min: -1440
+          max: 1440
+          step: 1
+    inject_frame_hex:
+      name: Vložit rámec (hex)
+      description: 260 hex znaků (130 B), které se jednorázově pošlou beze změny místo příští odpovědi (replay zachyceného rámce).
+      selector:
+        text:

@@ -16,9 +16,11 @@ from .const import (
     DOMAIN,
     OPTION_TO_EQUIT_CURVE,
     OPTION_TO_HEATING_MODE,
+    SERVICE_SET_DIAGNOSTICS,
     SERVICE_SET_EQUITHERM_CURVE,
     SERVICE_UPDATE_SETTINGS,
 )
+from .api.protocol import FRAME_LEN, MUTATION_NONE, MUTATIONS, decode_frame
 from .coordinator import TngAirCoordinator
 from .frontend import async_register_frontend
 
@@ -89,6 +91,23 @@ UPDATE_SETTINGS_SCHEMA = vol.Schema(
         vol.Optional("equitherm_m10"): _CURVE_POINT_VALIDATOR,
         vol.Optional("equitherm_m20"): _CURVE_POINT_VALIDATOR,
         vol.Optional("force", default=False): cv.boolean,
+    }
+)
+
+
+DEFAULT_MUTATION_CYCLES = 5
+
+SET_DIAGNOSTICS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("raw_log"): cv.boolean,
+        vol.Optional("mutation"): vol.In(MUTATIONS),
+        vol.Optional("mutation_cycles"): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=60)
+        ),
+        vol.Optional("time_offset_min"): vol.All(
+            vol.Coerce(int), vol.Range(min=-1440, max=1440)
+        ),
+        vol.Optional("inject_frame_hex"): cv.string,
     }
 )
 
@@ -217,6 +236,51 @@ def _register_services(hass: HomeAssistant) -> None:
             hp_hash, force=bool(call.data.get("force", False)), **overrides
         )
 
+    async def _handle_set_diagnostics(call: ServiceCall) -> None:
+        """Set reverse-engineering switches on every local-mode entry."""
+        targets = [c for c in _loaded_coordinators(hass) if c.is_local_mode]
+        if not targets:
+            raise HomeAssistantError("No TnG-Air entry runs a local server")
+        inject: bytes | None = None
+        if "inject_frame_hex" in call.data:
+            try:
+                inject = bytes.fromhex(
+                    call.data["inject_frame_hex"].strip().strip('"')
+                )
+                decode_frame(inject)
+            except ValueError as err:
+                raise HomeAssistantError(
+                    f"inject_frame_hex is not a valid {FRAME_LEN}-byte frame: {err}"
+                ) from err
+        for coordinator in targets:
+            diag = coordinator.diagnostics
+            if "raw_log" in call.data:
+                diag.raw_log = call.data["raw_log"]
+            cycles = call.data.get("mutation_cycles")
+            if "mutation" in call.data:
+                restarted = (
+                    call.data["mutation"] != diag.mutation
+                    or diag.mutation_cycles_left <= 0
+                )
+                diag.mutation = call.data["mutation"]
+                if cycles is None and restarted:
+                    cycles = DEFAULT_MUTATION_CYCLES
+            if diag.mutation == MUTATION_NONE:
+                diag.mutation_cycles_left = 0
+            elif cycles is not None:
+                diag.mutation_cycles_left = cycles
+            if "time_offset_min" in call.data:
+                diag.time_offset_min = call.data["time_offset_min"]
+            if inject is not None:
+                diag.inject_frame = inject
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_DIAGNOSTICS):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_DIAGNOSTICS,
+            _handle_set_diagnostics,
+            schema=SET_DIAGNOSTICS_SCHEMA,
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_SET_EQUITHERM_CURVE):
         hass.services.async_register(
             DOMAIN,
@@ -285,6 +349,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> b
         if not other_loaded:
             hass.services.async_remove(DOMAIN, SERVICE_SET_EQUITHERM_CURVE)
             hass.services.async_remove(DOMAIN, SERVICE_UPDATE_SETTINGS)
+            hass.services.async_remove(DOMAIN, SERVICE_SET_DIAGNOSTICS)
     return unload_ok
 
 

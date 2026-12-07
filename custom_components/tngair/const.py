@@ -88,6 +88,7 @@ VACATION_STORE_VERSION = 1
 # Domain services.
 SERVICE_SET_EQUITHERM_CURVE = "set_equitherm_curve"
 SERVICE_UPDATE_SETTINGS = "update_settings"
+SERVICE_SET_DIAGNOSTICS = "set_diagnostics"
 
 # Bundled Lovelace card static serving.
 FRONTEND_URL_BASE = "/tngair_static"

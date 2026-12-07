@@ -374,6 +374,27 @@ def main() -> None:
     check("vacation night==16.0", vac_tel.night_temperature, 16.0)
     check("vacation boiler_on==False", vac_tel.boiler_on, False)
 
+    print("\ndiagnostic mutations of a real cloud write frame:")
+    check("mutate same key is bit-identical",
+          protocol.mutate_frame(vec_sat_rsp, "reencode_same_key"), vec_sat_rsp)
+    m_key = protocol.mutate_frame(vec_sat_rsp, "new_key")
+    mp, mk = decode_frame(m_key)
+    check("mutate new_key keeps plaintext", mp, p3)
+    check("mutate new_key changes key", mk != k3, True)
+    mp, mk = decode_frame(protocol.mutate_frame(vec_sat_rsp, "tweak_value"))
+    check("mutate tweak_value day +0.5", decode_telemetry(mp).day_temperature, 22.5)
+    check("mutate tweak_value keeps key", mk, k3)
+    mp, _ = decode_frame(protocol.mutate_frame(vec_sat_rsp, "tweak_time"))
+    check("mutate tweak_time minute +1", mp[125], 49)
+    edge = bytearray(p3)
+    edge[125] = 59
+    edge[50:52] = b"\xff\xff"
+    edge_raw = protocol.encode_frame(bytes(edge), k3)
+    mp, _ = decode_frame(protocol.mutate_frame(edge_raw, "tweak_time"))
+    check("mutate tweak_time at :59 steps back, hour kept", (mp[124], mp[125]), (edge[124], 58))
+    mp, _ = decode_frame(protocol.mutate_frame(edge_raw, "tweak_value"))
+    check("mutate tweak_value does not overflow", mp[50:52], b"\xfa\xff")
+
     # Bridge methods to HA models
     snap_loc = t2.to_snapshot("0000aabbccddeeff", last_data=sat_dt)
     ts_loc = t2.to_thermostat("0000aabbccddeeff", pending=False)

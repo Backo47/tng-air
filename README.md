@@ -41,6 +41,7 @@ Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (b
 
 - `tngair.set_equitherm_curve` — nastaví všechny body ekvitermní křivky (`p20`, `p10`, `p0`, `m10`, `m20`), volitelně i `heating_mode` a `equit_curve`, v jediném read-modify-write požadavku.
 - `tngair.update_settings` — hromadně změní více parametrů čerpadla najednou bez rizika `TngAirPendingError` mezi jednotlivými změnami.
+- `tngair.set_diagnostics` — diagnostika lokálního protokolu (logování surových rámců, mutace cloudových zápisů), viz [Diagnostika lokálního zápisu](#diagnostika-lokálního-zápisu).
 
 ## Instalace a režimy připojení
 
@@ -63,6 +64,65 @@ a vyber jeden ze čtyř režimů (lze kdykoliv přepnout v *Konfigurovat*):
 2. **Pi-hole Local DNS:**
    - V Pi-hole přidej Local DNS záznam `tngsmart.cz` → `<IP adresa HA serveru>` a restartuj DNS resolver (`pihole restartdns`).
    - *Volitelně (jen pro MAC čerpadla, aby ostatní počítače i samotný HA chodily na `tngsmart.cz` napřímo):* v `/etc/dnsmasq.d/99-tngair.conf` můžeš nastavit `dhcp-mac=set:heatpump,aa:bb:cc:dd:ee:ff` a tagovat odpověď, případně nechat globální záznam v Pi-hole a v integraci zapnout **`enable_https_relay: true`** (přepošle port `443` na `<cloud_ip>:443`, takže `https://tngsmart.cz` dál funguje).
+
+### Diagnostika lokálního zápisu
+
+Služba `tngair.set_diagnostics` slouží k hledání příčiny, proč čerpadlo ignoruje
+lokálně sestavené zápisové rámce. Funguje jen v lokálních režimech
+(`local_read_cloud_write`, `hybrid`, `local_offline`); v režimu `cloud` skončí chybou.
+Nastavení se neukládá, restart HA nebo znovunačtení integrace ho vypne.
+
+1. **Zapni logování integrace** v `configuration.yaml` a restartuj HA:
+
+   ```yaml
+   logger:
+     default: warning
+     logs:
+       custom_components.tngair: info
+   ```
+
+   Log je v *Nastavení → Systém → Logy* (úplný log) nebo v `/config/home-assistant.log`.
+
+2. **Zavolej službu** v *Nástroje pro vývojáře → Akce* (režim YAML):
+
+   ```yaml
+   action: tngair.set_diagnostics
+   data:
+     raw_log: true
+     mutation: new_key
+     mutation_cycles: 5
+   ```
+
+   Parametry, které neuvedeš, zůstanou beze změny.
+
+| Parametr | Význam |
+| --- | --- |
+| `raw_log` | `true` loguje každou minutu řádek `RAW <id> src=<zdroj> req=<hex> rsp=<hex>` s požadavkem čerpadla a odeslanou odpovědí. Zdroj je `cloud`, `cloud-mutated`, `cloud-unparsed` (odpověď cloudu není platný rámec, loguje se surové tělo), `local` nebo `injected`. |
+| `mutation` | Úprava zápisových rámců z cloudu (handshake `plain[48] == 2`) cestou k čerpadlu: `none` (vypnuto), `reencode_same_key` (dekódovat a zakódovat stejným klíčem, kontrolní pokus), `new_key` (stejný obsah, jiný náhodný klíč), `tweak_value` (denní teplota +0,5 °C, stejný klíč), `tweak_time` (minuta +1, v :59 −1, stejný klíč). |
+| `mutation_cycles` | Kolik zápisových rámců upravit (1–60). Při spuštění nové mutace bez této hodnoty se použije 5; samotná hodnota změní zbývající počet u běžící mutace. Další už projdou beze změny, takže se cloudový zápis nakonec vždy dokončí. |
+| `time_offset_min` | Posun času v lokálně sestavených odpovědích v minutách (−1440 až 1440). |
+| `inject_frame_hex` | 260 hex znaků (130 B). Rámec se jednorázově pošle čerpadlu beze změny místo nejbližší odpovědi v klidovém cyklu (ne místo lokálního příkazu ani odpovědi na potvrzení čerpadla), např. zopakování zachyceného cloudového zápisu. |
+
+3. **Pokus s mutací** (doporučený režim `local_read_cloud_write`): po zavolání služby
+   změň teplotu termostatu na webu `tngsmart.cz` a sleduj log:
+   - `DIAG: cloud write frame for <id> mutated (<mutace>)` — rámec byl upraven a odeslán.
+   - `DIAG: mutation trial for <id> finished` — vyčerpán počet cyklů.
+
+   Když čerpadlo upravený rámec potvrdí hned (změna se projeví, čekající stav zmizí),
+   daná úprava mu nevadí. Když zápis projde až po vyčerpání cyklů, čerpadlo upravené
+   rámce zahazuje. Začni s `reencode_same_key` (musí projít), pak `new_key` a `tweak_value`.
+
+4. **Vypnutí:**
+
+   ```yaml
+   action: tngair.set_diagnostics
+   data:
+     raw_log: false
+     mutation: none
+     time_offset_min: 0
+   ```
+
+Hex výpisy `RAW` obsahují ID zařízení a nastavení čerpadla; před sdílením je anonymizuj.
 
 ## Vývoj / průzkum
 

@@ -60,7 +60,7 @@ from .const import (
     MODE_LOCAL_READ_CLOUD_WRITE,
     VACATION_STORE_VERSION,
 )
-from .local_server import TngAirLocalServer
+from .local_server import LocalDiagnostics, TngAirLocalServer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -193,6 +193,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._local_dirty = False
         self._last_local_save = 0.0
         self._local_server: TngAirLocalServer | None = None
+        self.diagnostics = LocalDiagnostics()
 
     def _opt_or_data(self, key: str, default: Any) -> Any:
         if key in self.entry.options:
@@ -359,6 +360,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             on_frame=self._async_handle_local_frame,
             software_cache=self._software_cache,
             on_software_cache_update=self._async_on_software_cache_update,
+            diagnostics=self.diagnostics,
         )
         await server.async_start()
         self._local_server = server
@@ -441,7 +443,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         """Decode an incoming 130B frame, push to HA, and return ``(rsp_raw, forward)``."""
         req_plain, _ = decode_frame(raw)
         telemetry = decode_telemetry(req_plain)
-        now_local = dt_util.now()
+        now_local = dt_util.now() + timedelta(
+            minutes=self.diagnostics.time_offset_min
+        )
         now_utc = dt_util.utcnow()
 
         resolved = self._resolve_local_pump(device_id)

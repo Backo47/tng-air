@@ -470,3 +470,44 @@ def build_response_plain(
                     rsp[idx] = int(val)
 
     return bytes(rsp)
+
+
+# --- Diagnostics: mutate a real (cloud) write frame ------------------------
+
+MUTATION_NONE = "none"
+MUTATION_REENCODE_SAME_KEY = "reencode_same_key"
+MUTATION_NEW_KEY = "new_key"
+MUTATION_TWEAK_VALUE = "tweak_value"
+MUTATION_TWEAK_TIME = "tweak_time"
+MUTATIONS = (
+    MUTATION_NONE,
+    MUTATION_REENCODE_SAME_KEY,
+    MUTATION_NEW_KEY,
+    MUTATION_TWEAK_VALUE,
+    MUTATION_TWEAK_TIME,
+)
+
+
+def mutate_frame(raw: bytes, mutation: str) -> bytes:
+    """Change exactly one aspect of a valid 130B frame (CRC is recomputed).
+
+    Used to find out what the pump validates in a write frame it accepts
+    from the cloud: the XOR key, the plaintext, or neither.
+    """
+    plain, k = decode_frame(raw)
+    if mutation == MUTATION_REENCODE_SAME_KEY:
+        return encode_frame(plain, k)
+    if mutation == MUTATION_NEW_KEY:
+        new_k = random.choice([c for c in range(256) if c != k])
+        return encode_frame(plain, new_k)
+    buf = bytearray(plain)
+    if mutation == MUTATION_TWEAK_VALUE:
+        day = struct.unpack_from("<H", buf, 50)[0]
+        # +0.5 degC; step down instead if the field would overflow.
+        struct.pack_into("<H", buf, 50, day + 5 if day <= 0xFFFF - 5 else day - 5)
+        return encode_frame(bytes(buf), k)
+    if mutation == MUTATION_TWEAK_TIME:
+        # +1 minute; at :59 step back instead of wrapping (which would be -59 min).
+        buf[125] = buf[125] + 1 if buf[125] < 59 else 58
+        return encode_frame(bytes(buf), k)
+    raise ValueError(f"Unknown mutation {mutation!r}")
