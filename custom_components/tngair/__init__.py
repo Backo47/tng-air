@@ -6,9 +6,9 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 
@@ -237,13 +237,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bo
     """Set up TnG-Air from a config entry."""
     coordinator = TngAirCoordinator(hass, entry)
     await coordinator.async_load_state()
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
 
-    await async_register_frontend(hass)
-    _register_services(hass)
+    if coordinator.is_local_mode:
+        try:
+            await coordinator.async_start_local_server()
+        except OSError as err:
+            raise ConfigEntryNotReady(
+                f"Could not bind local TnG-Air listener on "
+                f"{coordinator.local_host}:{coordinator.local_port}: {err}"
+            ) from err
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
+
+        await async_register_frontend(hass)
+        _register_services(hass)
+
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await coordinator.async_shutdown()
+        raise
+
+    if coordinator.is_local_mode:
+
+        async def _async_stop_local(_event: Event) -> None:
+            await coordinator.async_shutdown()
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_local)
+        )
+
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
@@ -251,6 +275,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bo
 async def async_unload_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await entry.runtime_data.async_shutdown()
     if unload_ok:
         other_loaded = [
             item

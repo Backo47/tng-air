@@ -19,6 +19,15 @@ from .models import (
     UserIdentity,
     interpolate_equitherm,
 )
+from .protocol import (
+    LocalCommand,
+    LocalTelemetry,
+    build_response_plain,
+    crc16_modbus,
+    decode_frame,
+    decode_telemetry,
+    encode_frame,
+)
 
 __all__ = [
     "DEFAULT_BASE_URL",
@@ -30,6 +39,13 @@ __all__ = [
     "ThermostatSettings",
     "UserIdentity",
     "interpolate_equitherm",
+    "LocalCommand",
+    "LocalTelemetry",
+    "build_response_plain",
+    "crc16_modbus",
+    "decode_frame",
+    "decode_telemetry",
+    "encode_frame",
     "TngAirAuthError",
     "TngAirClient",
     "TngAirConnectionError",

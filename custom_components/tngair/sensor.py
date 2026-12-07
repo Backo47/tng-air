@@ -13,13 +13,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import UnitOfTemperature, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
-from .api import HeatPumpSnapshot, interpolate_equitherm
+from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
 from .const import EQUIT_CURVE_CUSTOM, EQUIT_CURVE_TO_OPTION
 from .entity import TngAirEntity
 
@@ -29,6 +29,13 @@ class TngAirSensorDescription(SensorEntityDescription):
     """Sensor description with a value extractor."""
 
     value_fn: Callable[[HeatPumpSnapshot], float | None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class TngAirLocalSensorDescription(SensorEntityDescription):
+    """Sensor description for extra metrics only available in local binary frames."""
+
+    value_fn: Callable[[LocalTelemetry], float | int | None]
 
 
 SENSORS: tuple[TngAirSensorDescription, ...] = (
@@ -74,23 +81,101 @@ SENSORS: tuple[TngAirSensorDescription, ...] = (
     ),
 )
 
+LOCAL_SENSORS: tuple[TngAirLocalSensorDescription, ...] = (
+    TngAirLocalSensorDescription(
+        key="op_temp_1",
+        translation_key="op_temp_1",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.op_temp_1,
+    ),
+    TngAirLocalSensorDescription(
+        key="op_temp_2",
+        translation_key="op_temp_2",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.op_temp_2,
+    ),
+    TngAirLocalSensorDescription(
+        key="op_temp_3",
+        translation_key="op_temp_3",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.op_temp_3,
+    ),
+    TngAirLocalSensorDescription(
+        key="op_temp_4",
+        translation_key="op_temp_4",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.op_temp_4,
+    ),
+    TngAirLocalSensorDescription(
+        key="compressor_frequency",
+        translation_key="compressor_frequency",
+        icon="mdi:engine",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.compressor_freq,
+    ),
+    TngAirLocalSensorDescription(
+        key="uptime",
+        translation_key="uptime",
+        icon="mdi:timer-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.uptime_minutes,
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: TngAirConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up TnG-Air sensors for every heat pump on the account."""
+    """Set up TnG-Air sensors and dynamically register newly discovered local pumps."""
     coordinator = entry.runtime_data
-    entities: list[SensorEntity] = [
-        TngAirSensor(coordinator, hp_hash, description)
-        for hp_hash in coordinator.data.snapshots
-        for description in SENSORS
-    ]
-    for hp_hash in coordinator.data.snapshots:
-        entities.append(TngAirEquithermTargetSensor(coordinator, hp_hash))
-        entities.append(TngAirLastDataSensor(coordinator, hp_hash))
-    async_add_entities(entities)
+    known_snapshots: set[str] = set()
+    known_local: set[str] = set()
+
+    @callback
+    def _async_add_for_new_pumps() -> None:
+        if not coordinator.data:
+            return
+        new_entities: list[SensorEntity] = []
+        for hp_hash in coordinator.data.snapshots:
+            if hp_hash not in known_snapshots:
+                known_snapshots.add(hp_hash)
+                new_entities.extend(
+                    TngAirSensor(coordinator, hp_hash, description)
+                    for description in SENSORS
+                )
+                new_entities.append(TngAirEquithermTargetSensor(coordinator, hp_hash))
+                new_entities.append(TngAirLastDataSensor(coordinator, hp_hash))
+
+        for hp_hash in coordinator.data.local_telemetry:
+            if hp_hash not in known_local:
+                known_local.add(hp_hash)
+                new_entities.extend(
+                    TngAirLocalSensor(coordinator, hp_hash, description)
+                    for description in LOCAL_SENSORS
+                )
+
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_for_new_pumps()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_for_new_pumps))
 
 
 class TngAirSensor(TngAirEntity, SensorEntity):
@@ -109,6 +194,30 @@ class TngAirSensor(TngAirEntity, SensorEntity):
         """Return the current value from the snapshot."""
         snap = self.snapshot
         return self.entity_description.value_fn(snap) if snap else None
+
+
+class TngAirLocalSensor(TngAirEntity, SensorEntity):
+    """A sensor backed directly by the 130-byte local binary telemetry."""
+
+    entity_description: TngAirLocalSensorDescription
+
+    def __init__(
+        self, coordinator, hp_hash: str, description: TngAirLocalSensorDescription
+    ) -> None:
+        """Initialise the local telemetry sensor."""
+        super().__init__(coordinator, hp_hash)
+        self.entity_description = description
+        self._attr_unique_id = f"{hp_hash}_{description.key}"
+
+    @property
+    def native_value(self) -> float | int | None:
+        """Return the decoded value from local telemetry."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        return self.entity_description.value_fn(telemetry) if telemetry else None
 
 
 class TngAirEquithermTargetSensor(TngAirEntity, SensorEntity):

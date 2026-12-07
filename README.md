@@ -17,12 +17,14 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
 | **Ekvitermní režim a uživatelská křivka** | ✅ |
 | **Režim Dovolená + vlastní Lovelace karta** | ✅ |
+| **Lokální čtení + Cloud ovládání (`local_read_cloud_write`)** | ✅ |
+| **Lokální ovládání (`hybrid`, `local_offline`)** | 🚧 (work in progress — čtení funguje, lokální zápis zatím ne) |
 
 ## Entity (na každé čerpadlo)
 
 **Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C, respektuje denní/noční rozvrh), zapnutí/vypnutí topení (`HEAT` / `OFF`) a předvolby (`Standard`, `Dovolená`, `Boost`, `Rozvrh`).
-**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky a čas posledních dat (diagnostika).
-**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, čas posledních dat (diagnostika) — a v lokálních režimech (`local_read_cloud_write`, `hybrid`, `local_offline`) navíc 4 provozní teploty (`op_temp_1..4`), **frekvence kompresoru** a **doba běhu čerpadla (uptime)**.
+**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika) a v lokálních režimech **Kompresor běží**.
 **Select:** režim vytápění (`Konstantní teplota` / `Ekviterm`), ekvitermní křivka (`Křivka 1`–`5` / `Vlastní`).
 **Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené.
 **Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu, noční teplota, teplota pro dovolenou a 5 bodů uživatelské ekvitermní křivky (`+20`, `+10`, `0`, `-10`, `-20 °C`).
@@ -40,11 +42,27 @@ Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (b
 - `tngair.set_equitherm_curve` — nastaví všechny body ekvitermní křivky (`p20`, `p10`, `p0`, `m10`, `m20`), volitelně i `heating_mode` a `equit_curve`, v jediném read-modify-write požadavku.
 - `tngair.update_settings` — hromadně změní více parametrů čerpadla najednou bez rizika `TngAirPendingError` mezi jednotlivými změnami.
 
-## Instalace
+## Instalace a režimy připojení
 
 Přes HACS jako custom repository, nebo zkopíruj `custom_components/tngair/` do
 konfigurace HA. Pak *Nastavení → Zařízení a služby → Přidat integraci → TnG-Air*
-a zadej údaje k tngsmart.cz.
+a vyber jeden ze čtyř režimů (lze kdykoliv přepnout v *Konfigurovat*):
+
+1. **`cloud`** — stávající režim přes webový portál `tngsmart.cz` (vyžaduje jméno a heslo).
+2. **`local_read_cloud_write` (Lokální čtení + Cloud ovládání)** — minutové stavy (včetně frekvence kompresoru a provozních teplot `op_temp_1..4`) čte lokálně přímo z čerpadla a pasivně je přeposílá na `cloud_ip` (`81.2.194.227`), zatímco příkazy do čerpadla zapisuje spolehlivě přes cloudové API `tngsmart.cz`. Pokud je `tngsmart.cz` v lokálním DNS přesměrován na HA globálně pro celou síť, nech zapnuté **`enable_https_relay: true`** (vyžaduje volný port `443` na hostiteli HA, aby odchozí HTTPS požadavky do `tngsmart.cz` i prohlížeč dál fungovaly), případně přesměruj DNS záznam jen pro MAC čerpadla.
+3. **`hybrid` (Local-First Proxy) — work in progress** — experimentální lokální proxy; lokální čtení funguje, ale lokální zápis příkazů do čerpadla zatím není plně funkční (po výběru vyžaduje potvrzení varování v UI).
+4. **`local_offline` (Lokální offline) — work in progress** — experimentální 100 % lokální provoz bez přístupu k internetu; čtení funguje, lokální zápis příkazů zatím nefunguje (po výběru vyžaduje potvrzení varování v UI).
+
+### Nasazení lokálního režimu (Docker + Pi-hole)
+
+1. **Síť Home Assistantu (port `80` / volitelně `443`):**
+   - Čerpadlo se připojuje na `http://tngsmart.cz:80` (čisté HTTP/1.0).
+   - Pokud HA běží v Dockeru s `network_mode: host`, nastav `local_port: 80` (výchozí).
+   - Pokud používáš bridge síť s mapováním portů (např. `-p 80:8088`), nastav v integraci `local_port: 8088`, aby hostitelský port `80` směřoval na kontejner.
+   - Pro `local_read_cloud_write` s globálním DNS přesměrováním nech zapnutý HTTPS relay na portu `443` (případně DNS přesměruj pouze pro čerpadlo).
+2. **Pi-hole Local DNS:**
+   - V Pi-hole přidej Local DNS záznam `tngsmart.cz` → `<IP adresa HA serveru>` a restartuj DNS resolver (`pihole restartdns`).
+   - *Volitelně (jen pro MAC čerpadla, aby ostatní počítače i samotný HA chodily na `tngsmart.cz` napřímo):* v `/etc/dnsmasq.d/99-tngair.conf` můžeš nastavit `dhcp-mac=set:heatpump,aa:bb:cc:dd:ee:ff` a tagovat odpověď, případně nechat globální záznam v Pi-hole a v integraci zapnout **`enable_https_relay: true`** (přepošle port `443` na `<cloud_ip>:443`, takže `https://tngsmart.cz` dál funguje).
 
 ## Vývoj / průzkum
 
@@ -61,6 +79,8 @@ Home Assistantu běží na `aiohttp` (HA ho má vestavěný). `probe_stdlib.py` 
 Samotná integrace **nemá žádné externí závislosti** (`requirements: []`).
 
 ## Zjištěný protokol
+
+> Detailní dokumentace dekódovaného 130B lokálního binárního protokolu (mapa bajtů `plain[0..127]`, CRC-16-MODBUS, zachycené rámce z komunikace a poznámky k ladění lokálního zápisu) je v samostatném souboru [`docs/binary_protocol.md`](docs/binary_protocol.md).
 
 Portál je **ASP.NET Web Forms** (IIS, `__VIEWSTATE` postbacky). Data ale tečou čistě:
 
@@ -149,9 +169,7 @@ nebyla potvrzena…"*. Stav je vidět na binary senzoru **Čeká na potvrzení**
 Po potvrzení čerpadlem (asynchronně, obvykle minuty) příznak spadne na `false`
 a zápis je zase možný. Programově lze blokaci obejít `force=True`.
 
-Mimo režim rozvrhu (`DayNightMode:false`) portál řídí jediný setpoint, proto se
-cílová teplota zapisuje do `DayTemperature` i `NightTemperature` zároveň — přesně
-jako to dělá webové UI.
+Mimo režim rozvrhu (`DayNightMode:false`) portál řídí jediný setpoint (`DayTemperature`), proto integrace zapisuje pouze `DayTemperature` a uloženou `NightTemperature` ponechává beze změny — přesně jako to dělá webové UI `tngsmart.cz`.
 
 ### Konfigurace čerpadla — topení / bojler / bazén (zápis)
 ```

@@ -11,7 +11,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -43,12 +43,25 @@ async def async_setup_entry(
 ) -> None:
     """Set up a climate entity for every heat pump that has a thermostat."""
     coordinator = entry.runtime_data
-    entities = []
-    for hp_hash, snapshot in coordinator.data.snapshots.items():
-        thermostat_id = snapshot.raw.get("ThermostatId")
-        if thermostat_id:
-            entities.append(TngAirClimate(coordinator, hp_hash, thermostat_id))
-    async_add_entities(entities)
+    known_hashes: set[str] = set()
+
+    @callback
+    def _async_add_for_new_pumps() -> None:
+        if not coordinator.data:
+            return
+        entities = []
+        for hp_hash, snapshot in coordinator.data.snapshots.items():
+            if hp_hash in known_hashes:
+                continue
+            thermostat_id = snapshot.raw.get("ThermostatId")
+            if thermostat_id:
+                known_hashes.add(hp_hash)
+                entities.append(TngAirClimate(coordinator, hp_hash, thermostat_id))
+        if entities:
+            async_add_entities(entities)
+
+    _async_add_for_new_pumps()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_for_new_pumps))
 
 
 class TngAirClimate(TngAirEntity, ClimateEntity):
@@ -205,9 +218,8 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             else:
                 overrides["night_temperature"] = temperature
         else:
-            # Outside schedule mode the portal drives one setpoint; mirror both.
+            # Outside schedule mode, write only day_temperature to match tngsmart.cz.
             overrides["day_temperature"] = temperature
-            overrides["night_temperature"] = temperature
 
         await self.coordinator.async_update_thermostat(
             self._hp_hash, self._thermostat_id, **overrides

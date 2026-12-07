@@ -11,8 +11,8 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
@@ -53,18 +53,37 @@ async def async_setup_entry(
     entry: TngAirConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up TnG-Air binary sensors for every heat pump on the account."""
+    """Set up TnG-Air binary sensors and listen for newly discovered local pumps."""
     coordinator = entry.runtime_data
-    entities: list[BinarySensorEntity] = [
-        TngAirBinarySensor(coordinator, hp_hash, description)
-        for hp_hash in coordinator.data.snapshots
-        for description in BINARY_SENSORS
-    ]
-    entities.extend(
-        TngAirPendingBinarySensor(coordinator, hp_hash)
-        for hp_hash in coordinator.data.snapshots
-    )
-    async_add_entities(entities)
+    known_snapshots: set[str] = set()
+    known_local: set[str] = set()
+
+    @callback
+    def _async_add_for_new_pumps() -> None:
+        if not coordinator.data:
+            return
+        new_entities: list[BinarySensorEntity] = []
+        for hp_hash in coordinator.data.snapshots:
+            if hp_hash not in known_snapshots:
+                known_snapshots.add(hp_hash)
+                new_entities.extend(
+                    TngAirBinarySensor(coordinator, hp_hash, description)
+                    for description in BINARY_SENSORS
+                )
+                new_entities.append(TngAirPendingBinarySensor(coordinator, hp_hash))
+
+        for hp_hash in coordinator.data.local_telemetry:
+            if hp_hash not in known_local:
+                known_local.add(hp_hash)
+                new_entities.append(
+                    TngAirCompressorRunningBinarySensor(coordinator, hp_hash)
+                )
+
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_for_new_pumps()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_for_new_pumps))
 
 
 class TngAirBinarySensor(TngAirEntity, BinarySensorEntity):
@@ -86,12 +105,7 @@ class TngAirBinarySensor(TngAirEntity, BinarySensorEntity):
 
 
 class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):
-    """On while a change is awaiting confirmation by the heat pump.
-
-    Combines the basic-config and thermostat pending flags so automations can
-    wait for the pump to confirm before issuing the next change -- the same
-    lock the web UI enforces.
-    """
+    """On while a change is awaiting confirmation by the heat pump."""
 
     _attr_translation_key = "settings_pending"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
@@ -125,4 +139,42 @@ class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):
         return {
             "basic_settings_pending": bool(basic and basic.pending),
             "thermostat_pending": bool(thermostat and thermostat.settings_pending),
+        }
+
+
+class TngAirCompressorRunningBinarySensor(TngAirEntity, BinarySensorEntity):
+    """True when the outdoor compressor is running (local/hybrid binary telemetry)."""
+
+    _attr_translation_key = "compressor_running"
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_icon = "mdi:fan"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the compressor running sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_compressor_running"
+
+    @property
+    def is_on(self) -> bool | None:
+        """True when compressor frequency > 0."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        return telemetry.compressor_freq > 0 if telemetry else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose compressor frequency and boiler demand flag."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        if telemetry is None:
+            return {}
+        return {
+            "compressor_frequency": telemetry.compressor_freq,
+            "boiler_demand": telemetry.boiler_demand,
         }
