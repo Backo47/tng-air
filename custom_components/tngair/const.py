@@ -14,7 +14,7 @@ MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
-VERSION = "0.7.0"
+VERSION = "0.7.2"
 
 # Connection modes & local/hybrid server configuration.
 CONF_CONNECTION_MODE = "connection_mode"
