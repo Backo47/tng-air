@@ -9,8 +9,9 @@ Dokument shrnuje výsledky reverzní analýzy přímé komunikace tepelného če
   - výpočet a ověření kontrolního součtu CRC-16-MODBUS (`init = 0xC4FD`),
   - lokální čtení minutové telemetrie včetně detailních provozních hodnot (`op_temp_1..4`, frekvence kompresoru, uptime čerpadla),
   - transparentní HTTP/1.1 proxy přeposlání na `81.2.194.227:80` a návrat odpovědi čerpadlu (využívá režim `local_read_cloud_write`).
-- **Stav lokálního zápisu (`v0.7.2`):**
-  - Příčina selhávání lokálních zápisů v `v0.6.x` byla odhalena pomocí diagnostického režimu (`v0.7.1`, mutace `new_key`): klíč `k` není náhodný, čerpadlo si ho před dešifrováním samo odvozuje z CRC na konci rámce. V `v0.7.2` je opraven výpočet `k` v `encode_frame()` a čeká se na potvrzení živým testem v režimech `hybrid` a `local_offline`.
+- **Stav lokálního zápisu (`v0.8.0` — plně funkční a ověřeno v praxi):**
+  - Příčina selhávání lokálních zápisů v `v0.6.x` byla odhalena pomocí diagnostického režimu (`v0.7.1`, mutace `new_key`): klíč `k` není náhodný, čerpadlo si ho před dešifrováním samo odvozuje z CRC na konci rámce.
+  - Po opravě výpočtu `k` v `encode_frame()` (`k = perm_b((crc & 0xFF) ^ (crc >> 8) ^ key_salt)`) prošly živé testy v režimu `hybrid` napoprvé (`attempt 1/3 → flag48=1 → ACK 0`) pro termostat (`day_temperature`) i základní nastavení (`boiler_temp`, `heating_on=False/True`).
 
 ---
 
@@ -269,7 +270,7 @@ Ze všech `128` bajtů plaintextu je **114 bajtů 100 % identických**. Jedinýc
 6. **XOR klíč `k`:** Testován náhodný klíč `0..255` i fixní klíč `0x93` zachycený z funkční cloudové odpovědi.
 7. **Cloud-assisted odpověď (`v0.6.6`):** V hybridním režimu server nejprve přeposlal požadavek čerpadla na `81.2.194.227:80`, převzal z odpovědi cloudu přesné načasování i použitý XOR klíč `k`, zakódoval lokální změnu (`flag48 = 2`, `day = 22.0`) a odeslal ji čerpadlu místo klidové odpovědi cloudu. Přesto všech 5 pokusů po sobě vypršelo bez potvrzení (`flag48 = 1`).
 
-### Rozuzlení (`v0.7.1` diagnostický režim → oprava v `v0.7.2`)
+### Rozuzlení (`v0.7.1` diagnostický režim → ověřeno v `v0.7.2` / `v0.8.0`)
 
 Pomocí diagnostické služby `tngair.set_diagnostics` (přidané v `v0.7.1`) se podařilo přesně izolovat příčinu:
 
@@ -278,4 +279,5 @@ Pomocí diagnostické služby `tngair.set_diagnostics` (přidané v `v0.7.1`) se
 3. Z `RAW` logů byl následně určen přesný deterministický vztah platný pro **16 ze 16 autentických rámců** (jak `REQ`, tak `RSP`):
    `k = perm_b((crc & 0xFF) ^ (crc >> 8) ^ 0xB2)`.
 4. Tím se vysvětlilo i selhání dřívějšího `v0.6.6` *cloud-assisted* pokusu: přebíral klíč `k` z *klidové* odpovědi cloudu (s jiným CRC), nikoliv z CRC vlastního zápisového rámce.
-5. Jako vedlejší nález logování `404` ukázalo, že čerpadlo vedle `/api/software_eth/<id>/255` posílá také `GET /api/software/<id>/255`.
+5. Po opravě `encode_frame()` byly na reálném čerpadle HE1100Si v režimu `hybrid` úspěšně a napoprvé potvrzeny (`attempt 1/3 → flag48 = 1 → ACK 0`) lokální zápisy `day_temperature`, `boiler_temp`, `heating_on=False` i `heating_on=True`.
+6. Jako vedlejší nález logování `404` ukázalo, že čerpadlo vedle `/api/software_eth/<id>/255` posílá také `GET /api/software/<id>/255` (doplněno do `local_server.py`).
