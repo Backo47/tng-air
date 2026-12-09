@@ -130,16 +130,25 @@ class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose individual basic-settings and thermostat pending flags."""
+        """Expose individual basic-settings, thermostat, and local queue sync details."""
         data = self.coordinator.data
         basic = data.basic_settings.get(self._hp_hash)
         snap = self.snapshot
         thermostat_id = snap.raw.get("ThermostatId") if snap else None
         thermostat = data.thermostats.get(thermostat_id) if thermostat_id else None
-        return {
+        sync_info = self.coordinator.get_local_sync_info(self._hp_hash)
+        attrs: dict[str, Any] = {
             "basic_settings_pending": bool(basic and basic.pending),
             "thermostat_pending": bool(thermostat and thermostat.settings_pending),
+            "sync_state": sync_info["sync_state"],
         }
+        if sync_info["next_sync_at"] is not None:
+            attrs["next_sync_at"] = sync_info["next_sync_at"]
+        if sync_info["has_queued_followup"]:
+            attrs["has_queued_followup"] = True
+        if sync_info["pending_changes"]:
+            attrs["pending_changes"] = sync_info["pending_changes"]
+        return attrs
 
 
 class TngAirCompressorRunningBinarySensor(TngAirEntity, BinarySensorEntity):

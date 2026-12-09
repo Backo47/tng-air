@@ -67,6 +67,7 @@ _LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
 _LOCAL_SAVE_INTERVAL_S = 600.0  # Throttle periodic plaintext cache writes to disk.
 _CLOUD_WRITE_PENDING_TTL_S = 180.0
+_PUMP_POLL_INTERVAL_S = 60.0
 
 
 @dataclass
@@ -193,6 +194,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._known_pumps: dict[str, dict[str, Any]] = {}
         self._software_cache: dict[str, dict[str, Any]] = {}
         self._pending_local: dict[str, PendingLocalCommand] = {}
+        self._queued_local: dict[str, LocalCommand] = {}
+        self._last_frame_utc: dict[str, datetime] = {}
         self._cloud_write_pending: dict[str, float] = {}
         self._local_dirty = False
         self._last_local_save = 0.0
@@ -472,6 +475,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         state_changed = False
 
         async with self._lock_for(hp_hash):
+            self._last_frame_utc[hp_hash] = now_utc
             pending_cmd = self._pending_local.get(hp_hash)
 
             if telemetry.handshake_flag == HANDSHAKE_CONFIRMED:
@@ -485,6 +489,18 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                         "Heat pump %s confirmed local command (flag48=1 -> ACK 0)",
                         hp_hash,
                     )
+                    queued_next = self._queued_local.pop(hp_hash, None)
+                    if queued_next is not None and not queued_next.is_empty:
+                        self._pending_local[hp_hash] = PendingLocalCommand(
+                            command=queued_next,
+                            state="queued",
+                            sent_cycles=0,
+                        )
+                        _LOGGER.info(
+                            "Promoted follow-up local command for %s: %s",
+                            hp_hash,
+                            _format_local_command(queued_next),
+                        )
             elif (
                 telemetry.handshake_flag == HANDSHAKE_IDLE
                 and pending_cmd is not None
@@ -502,6 +518,22 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     )
                     self._pending_local.pop(hp_hash, None)
                     state_changed = True
+                    queued_next = self._queued_local.pop(hp_hash, None)
+                    if queued_next is not None and not queued_next.is_empty:
+                        pending_cmd = PendingLocalCommand(
+                            command=queued_next,
+                            state="sent",
+                            sent_cycles=1,
+                        )
+                        self._pending_local[hp_hash] = pending_cmd
+                        command_to_send = pending_cmd.command
+                        should_forward = False
+                        _LOGGER.info(
+                            "Sending promoted follow-up local command to %s (attempt 1/%s, flag48=2): %s",
+                            hp_hash,
+                            LOCAL_PENDING_MAX_CYCLES,
+                            _format_local_command(command_to_send),
+                        )
                 else:
                     command_to_send = pending_cmd.command
                     pending_cmd.state = "sent"
@@ -529,8 +561,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 self._cloud_write_pending.pop(hp_hash, None)
                 cloud_pending_ts = None
             is_pending = (
-                hp_hash in self._pending_local or cloud_pending_ts is not None
+                hp_hash in self._pending_local
+                or hp_hash in self._queued_local
+                or cloud_pending_ts is not None
             )
+            overlay_cmd = self._effective_local_overlay(hp_hash)
 
         meta["last_plain_hex"] = req_plain.hex()
         meta["last_data_iso"] = now_utc.isoformat()
@@ -566,6 +601,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             default_pool_temp=DEFAULT_POOL_TEMP,
             existing_basic=existing_basic,
         )
+        if overlay_cmd is not None:
+            self._apply_local_overlay(
+                snapshots[hp_hash],
+                thermostats[thermostat_id],
+                basic_settings[hp_hash],
+                overlay_cmd,
+            )
         local_telemetry[hp_hash] = telemetry
 
         self.async_set_updated_data(
@@ -775,17 +817,156 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         if thermostat is not None:
             thermostat.settings_pending = True
 
+    def _effective_local_overlay(self, hp_hash: str) -> LocalCommand | None:
+        """Return merged pending + queued follow-up overrides for optimistic UI."""
+        pending = self._pending_local.get(hp_hash)
+        queued = self._queued_local.get(hp_hash)
+        if pending is None and queued is None:
+            return None
+        if pending is not None and queued is not None:
+            return pending.command.merge(queued)
+        return pending.command if pending is not None else queued
+
+    @staticmethod
+    def _apply_local_overlay(
+        snap: HeatPumpSnapshot | None,
+        thermostat: ThermostatSettings | None,
+        basic: BasicSettings | None,
+        cmd: LocalCommand,
+    ) -> None:
+        """Overlay queued/in-flight control overrides onto cached HA models."""
+        if thermostat is not None:
+            if cmd.day_temperature is not None:
+                thermostat.day_temperature = cmd.day_temperature
+            if cmd.night_temperature is not None:
+                thermostat.night_temperature = cmd.night_temperature
+            if cmd.day_night_enabled is not None:
+                thermostat.day_night_enabled = cmd.day_night_enabled
+            if cmd.weekly is not None:
+                thermostat.weekly = [list(day) for day in cmd.weekly]
+
+        if basic is not None and cmd.has_basic_changes:
+            basic.body = basic.to_write_body(
+                heating_on=cmd.heating_on,
+                heating_mode=cmd.heating_mode,
+                equit_curve=cmd.equit_curve,
+                heating_boost=cmd.heating_boost,
+                heating_temp_const=cmd.heating_temp_const,
+                boiler_on=cmd.boiler_on,
+                boiler_boost=cmd.boiler_boost,
+                boiler_temp=cmd.boiler_temp,
+                pool_temp=cmd.pool_temp,
+                equitherm_p20=cmd.equitherm_p20,
+                equitherm_p10=cmd.equitherm_p10,
+                equitherm_p0=cmd.equitherm_p0,
+                equitherm_m10=cmd.equitherm_m10,
+                equitherm_m20=cmd.equitherm_m20,
+            )
+
+        if snap is not None and cmd.has_basic_changes:
+            if cmd.heating_on is not None:
+                snap.heating_on = cmd.heating_on
+            if cmd.heating_mode is not None:
+                snap.mode_equitherm = bool(cmd.heating_mode)
+            if cmd.boiler_on is not None:
+                snap.boiler_on = cmd.boiler_on
+            elif cmd.boiler_boost is True:
+                snap.boiler_on = True
+            for key, val in (
+                ("P20", cmd.equitherm_p20),
+                ("P10", cmd.equitherm_p10),
+                ("P0", cmd.equitherm_p0),
+                ("M10", cmd.equitherm_m10),
+                ("M20", cmd.equitherm_m20),
+            ):
+                if val is not None:
+                    snap.equitherm_curve[key] = float(val)
+
+    def _enqueue_local_command(self, hp_hash: str, cmd: LocalCommand) -> None:
+        """Coalesce a local command into the pump's queue and update optimistic state."""
+        if cmd.is_empty:
+            return
+        existing = self._pending_local.get(hp_hash)
+        if existing is None:
+            self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
+            _LOGGER.info(
+                "Queued local command for %s: %s",
+                hp_hash,
+                _format_local_command(cmd),
+            )
+        elif existing.state == "queued":
+            existing.command = existing.command.merge(cmd)
+            _LOGGER.info(
+                "Coalesced local command for %s: %s",
+                hp_hash,
+                _format_local_command(existing.command),
+            )
+        else:
+            prev_queued = self._queued_local.get(hp_hash)
+            merged_next = prev_queued.merge(cmd) if prev_queued is not None else cmd
+            self._queued_local[hp_hash] = merged_next
+            _LOGGER.info(
+                "Queued follow-up local command for %s (while in-flight awaits confirmation): %s",
+                hp_hash,
+                _format_local_command(merged_next),
+            )
+
+        self._mark_local_pending(hp_hash)
+        if self.data:
+            snap = self.data.snapshots.get(hp_hash)
+            tid = snap.raw.get("ThermostatId") if snap else None
+            thermostat = self.data.thermostats.get(tid) if tid else None
+            basic = self.data.basic_settings.get(hp_hash)
+            overlay = self._effective_local_overlay(hp_hash)
+            if overlay is not None:
+                self._apply_local_overlay(snap, thermostat, basic, overlay)
+
+    def get_local_sync_info(self, hp_hash: str) -> dict[str, Any]:
+        """Return sync state, next expected 60s poll timestamp, and queued summary."""
+        if not self.uses_local_writes:
+            return {
+                "local_queue_supported": False,
+                "sync_state": "idle",
+                "next_sync_at": None,
+                "has_queued_followup": False,
+                "pending_changes": None,
+            }
+
+        pending = self._pending_local.get(hp_hash)
+        queued = self._queued_local.get(hp_hash)
+        if pending is None:
+            sync_state = "idle"
+        elif pending.state == "sent":
+            sync_state = "confirming"
+        else:
+            sync_state = "queued"
+
+        last_utc = self._last_frame_utc.get(hp_hash)
+        if last_utc is None and self.data:
+            snap = self.data.snapshots.get(hp_hash)
+            if snap and snap.last_data is not None:
+                last_utc = snap.last_data
+        next_sync_at: str | None = None
+        if last_utc is not None and sync_state != "idle":
+            next_sync_at = (
+                last_utc + timedelta(seconds=_PUMP_POLL_INTERVAL_S)
+            ).isoformat()
+
+        overlay = self._effective_local_overlay(hp_hash)
+        return {
+            "local_queue_supported": True,
+            "sync_state": sync_state,
+            "next_sync_at": next_sync_at,
+            "has_queued_followup": queued is not None and not queued.is_empty,
+            "pending_changes": _format_local_command(overlay) if overlay else None,
+        }
+
     async def async_update_basic_settings(
         self, hp_hash: str, *, force: bool = False, **overrides: Any
     ) -> None:
         """Update basic settings via cloud RMW or local command queue."""
         if self.uses_local_writes:
             async with self._lock_for(hp_hash):
-                if hp_hash in self._pending_local and not force:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN,
-                        translation_key="settings_pending",
-                    )
                 cmd = LocalCommand(
                     heating_on=overrides.get("heating_on"),
                     heating_mode=overrides.get("heating_mode"),
@@ -804,13 +985,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 )
                 if cmd.is_empty:
                     return
-                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
-                self._mark_local_pending(hp_hash)
-                _LOGGER.info(
-                    "Queued local command for %s: %s",
-                    hp_hash,
-                    _format_local_command(cmd),
-                )
+                self._enqueue_local_command(hp_hash, cmd)
             self.async_update_listeners()
             return
 
@@ -859,11 +1034,6 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         """Update thermostat settings via cloud RMW or local command queue."""
         if self.uses_local_writes:
             async with self._lock_for(hp_hash):
-                if hp_hash in self._pending_local and not force:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN,
-                        translation_key="settings_pending",
-                    )
                 cmd = LocalCommand(
                     day_temperature=overrides.get("day_temperature"),
                     night_temperature=overrides.get("night_temperature"),
@@ -872,13 +1042,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 )
                 if cmd.is_empty:
                     return
-                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
-                self._mark_local_pending(hp_hash)
-                _LOGGER.info(
-                    "Queued local command for %s: %s",
-                    hp_hash,
-                    _format_local_command(cmd),
-                )
+                self._enqueue_local_command(hp_hash, cmd)
             self.async_update_listeners()
             return
 
@@ -1115,11 +1279,6 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             state = self.get_vacation_state(hp_hash)
             if enable == state.active:
                 return
-            if hp_hash in self._pending_local:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="settings_pending",
-                )
 
             snap = self.data.snapshots.get(hp_hash) if self.data else None
             tid = snap.raw.get("ThermostatId") if snap else None
@@ -1175,13 +1334,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.saved_boiler_on = None
 
             if not cmd.is_empty:
-                self._pending_local[hp_hash] = PendingLocalCommand(command=cmd)
-                self._mark_local_pending(hp_hash)
-                _LOGGER.info(
-                    "Queued local command for %s: %s",
-                    hp_hash,
-                    _format_local_command(cmd),
-                )
+                self._enqueue_local_command(hp_hash, cmd)
             await self._async_save_vacation_state()
 
         self.async_update_listeners()

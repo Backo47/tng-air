@@ -414,6 +414,19 @@ def main() -> None:
     check("sched equit_curve==3", sched_tel.equit_curve, 3)
     check("sched weekly matches", sched_tel.weekly_schedule, new_weekly)
 
+    # LocalCommand.merge() coalescing tests
+    c_a = LocalCommand(day_temperature=22.0, boiler_boost=True)
+    c_b = LocalCommand(day_temperature=22.5, heating_on=True, equit_curve=4)
+    c_m = c_a.merge(c_b)
+    check("merge overrides day_temp", c_m.day_temperature, 22.5)
+    check("merge keeps boiler_boost", c_m.boiler_boost, True)
+    check("merge adds heating_on", c_m.heating_on, True)
+    check("merge adds equit_curve", c_m.equit_curve, 4)
+    c_boff = c_m.merge(LocalCommand(boiler_on=False))
+    check("merge boiler_on=False clears boiler_boost", (c_boff.boiler_on, c_boff.boiler_boost), (False, False))
+    c_bon = c_boff.merge(LocalCommand(boiler_boost=True))
+    check("merge boiler_boost=True re-enables boiler_on", (c_bon.boiler_on, c_bon.boiler_boost), (True, True))
+
     print("\ndiagnostic mutations of a real cloud write frame:")
     check("mutate same key is bit-identical",
           protocol.mutate_frame(vec_sat_rsp, "reencode_same_key"), vec_sat_rsp)

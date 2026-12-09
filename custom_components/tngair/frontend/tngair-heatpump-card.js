@@ -50,6 +50,12 @@ const I18N = {
     comm_error: "Chyba při komunikaci s čerpadlem",
     pending_toast: "Předchozí změna ještě nebyla potvrzena čerpadlem.",
     pending_banner: "⏳ Čerpadlo čeká na potvrzení předchozí změny…",
+    sync_queued: "⏳ Odesílám změny čerpadlu za ~{n} s (můžete dál měnit)…",
+    sync_queued_soon: "⏳ Odesílám změny čerpadlu (můžete dál měnit)…",
+    sync_confirming: "✓ Odesláno čerpadlu · potvrzení za ~{n} s",
+    sync_confirming_soon: "✓ Odesláno čerpadlu · čekám na potvrzení…",
+    sync_confirming_followup: "✓ Odesláno · další změny ve frontě (potvrzení za ~{n} s)",
+    sync_confirming_followup_soon: "✓ Odesláno · další změny ve frontě…",
     data_prefix: "Data",
     ago_sec: "před {n} s",
     ago_min: "před {n} min",
@@ -137,6 +143,12 @@ const I18N = {
     comm_error: "Error communicating with the heat pump",
     pending_toast: "Previous change has not been confirmed by the heat pump yet.",
     pending_banner: "⏳ Heat pump is awaiting confirmation of the previous change…",
+    sync_queued: "⏳ Sending changes to heat pump in ~{n}s (you can keep editing)…",
+    sync_queued_soon: "⏳ Sending changes to heat pump (you can keep editing)…",
+    sync_confirming: "✓ Sent to heat pump · confirmation in ~{n}s",
+    sync_confirming_soon: "✓ Sent to heat pump · awaiting confirmation…",
+    sync_confirming_followup: "✓ Sent · more changes queued (confirmation in ~{n}s)",
+    sync_confirming_followup_soon: "✓ Sent · more changes queued…",
     data_prefix: "Updated",
     ago_sec: "{n}s ago",
     ago_min: "{n}m ago",
@@ -328,7 +340,19 @@ class TngAirHeatPumpCard extends HTMLElement {
     this._hoverX = null;
     this._toastMsg = "";
     this._toastTimer = null;
+    this._syncTimer = null;
     this._lastSignature = null;
+  }
+
+  disconnectedCallback() {
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+    if (this._syncTimer) {
+      clearInterval(this._syncTimer);
+      this._syncTimer = null;
+    }
   }
 
   static getConfigElement() {
@@ -400,6 +424,10 @@ class TngAirHeatPumpCard extends HTMLElement {
             a.heating_mode,
             a.equit_curve,
             a.settings_pending_confirmation,
+            a.local_queue_supported,
+            a.sync_state,
+            a.next_sync_at,
+            a.has_queued_followup,
             JSON.stringify(a.equitherm_curve || {}),
             JSON.stringify(a.weekly_schedule || {}),
           ].join("|")
@@ -623,11 +651,71 @@ class TngAirHeatPumpCard extends HTMLElement {
     );
   }
 
-  _isPending() {
+  _isSyncing() {
     const bin = this._st("pending");
     if (bin && bin.state === "on") return true;
     const climate = this._st("climate");
     return Boolean(climate?.attributes?.settings_pending_confirmation);
+  }
+
+  _hasLocalQueue() {
+    return Boolean(this._st("climate")?.attributes?.local_queue_supported);
+  }
+
+  _isPending() {
+    // Only lock controls in cloud / non-queueing modes; local modes coalesce writes.
+    return this._isSyncing() && !this._hasLocalQueue();
+  }
+
+  _formatSyncBanner(lang) {
+    const attrs = this._st("climate")?.attributes || {};
+    const state = attrs.sync_state || "queued";
+    const hasFollowup = Boolean(attrs.has_queued_followup);
+    const nextIso = attrs.next_sync_at;
+    let secs = null;
+    if (nextIso) {
+      const targetMs = new Date(nextIso).getTime();
+      if (Number.isFinite(targetMs)) {
+        secs = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      }
+    }
+    if (state === "confirming") {
+      if (hasFollowup) {
+        return secs && secs > 0
+          ? t(lang, "sync_confirming_followup", { n: secs })
+          : t(lang, "sync_confirming_followup_soon");
+      }
+      return secs && secs > 0
+        ? t(lang, "sync_confirming", { n: secs })
+        : t(lang, "sync_confirming_soon");
+    }
+    return secs && secs > 0
+      ? t(lang, "sync_queued", { n: secs })
+      : t(lang, "sync_queued_soon");
+  }
+
+  _updateSyncTimer() {
+    const active = this._isSyncing() && this._hasLocalQueue();
+    if (!active) {
+      if (this._syncTimer) {
+        clearInterval(this._syncTimer);
+        this._syncTimer = null;
+      }
+      return;
+    }
+    if (!this._syncTimer) {
+      this._syncTimer = setInterval(() => {
+        if (!this._isSyncing() || !this._hasLocalQueue()) {
+          clearInterval(this._syncTimer);
+          this._syncTimer = null;
+          return;
+        }
+        const el = this.shadowRoot?.querySelector(".sync-banner");
+        if (el) {
+          el.textContent = this._formatSyncBanner(getLang(this._hass));
+        }
+      }, 1000);
+    }
   }
 
   _isEquitherm() {
@@ -1625,6 +1713,8 @@ class TngAirHeatPumpCard extends HTMLElement {
 
     const title = this._config.title || climate.attributes?.friendly_name || "TnG-Air";
     const pending = this._isPending();
+    const localSyncing = this._isSyncing() && this._hasLocalQueue();
+    const syncState = climate.attributes?.sync_state || "idle";
     const airTemp = numVal(this._st("air_temp"));
     const roomTemp = numVal(this._st("room_temp")) ?? climate.attributes?.current_temperature ?? null;
     const targetTemp = climate.attributes?.temperature ?? null;
@@ -1745,7 +1835,9 @@ class TngAirHeatPumpCard extends HTMLElement {
           ${
             pending
               ? `<div class="pending-banner">${escapeHtml(t(lang, "pending_banner"))}</div>`
-              : ""
+              : localSyncing
+                ? `<div class="sync-banner ${syncState === "confirming" ? "is-confirming" : ""}">${escapeHtml(this._formatSyncBanner(lang))}</div>`
+                : ""
           }
           ${this._toastMsg ? `<div class="toast-banner">${escapeHtml(this._toastMsg)}</div>` : ""}
 
@@ -1874,6 +1966,7 @@ class TngAirHeatPumpCard extends HTMLElement {
     `;
 
     this._bindEvents();
+    this._updateSyncTimer();
   }
 
   _styles() {
@@ -1932,6 +2025,20 @@ class TngAirHeatPumpCard extends HTMLElement {
         font-size: 0.84rem;
         font-weight: 500;
         animation: pulseOpacity 1.8s ease-in-out infinite;
+      }
+      .sync-banner {
+        padding: 7px 12px;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        color: #38bdf8;
+        font-size: 0.82rem;
+        font-weight: 500;
+      }
+      .sync-banner.is-confirming {
+        background: rgba(34, 197, 94, 0.14);
+        border-color: rgba(34, 197, 94, 0.35);
+        color: #4ade80;
       }
       .toast-banner {
         padding: 8px 12px;

@@ -194,6 +194,8 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             for idx, day in enumerate(WEEKDAYS)
         }
 
+        sync_info = self.coordinator.get_local_sync_info(self._hp_hash)
+
         return {
             "heat_pump_hash": self._hp_hash,
             "day_temperature": thermostat.day_temperature,
@@ -203,6 +205,10 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             "settings_pending_confirmation": bool(
                 thermostat.settings_pending or (basic and basic.pending)
             ),
+            "local_queue_supported": sync_info["local_queue_supported"],
+            "sync_state": sync_info["sync_state"],
+            "next_sync_at": sync_info["next_sync_at"],
+            "has_queued_followup": sync_info["has_queued_followup"],
             "vacation_mode": vacation.active,
             "vacation_temperature": vacation.vacation_temp,
             "heating_mode": heating_mode,

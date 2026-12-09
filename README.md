@@ -53,8 +53,8 @@ a vyber jeden ze čtyř režimů (lze kdykoliv přepnout v *Konfigurovat*):
 
 1. **`cloud`** — stávající režim přes webový portál `tngsmart.cz` (vyžaduje jméno a heslo).
 2. **`local_read_cloud_write` (Lokální čtení + Cloud ovládání)** — minutové stavy (včetně frekvence kompresoru a provozních teplot `op_temp_1..4`) čte lokálně přímo z čerpadla a pasivně je přeposílá na `cloud_ip` (`81.2.194.227`), zatímco příkazy do čerpadla zapisuje spolehlivě přes cloudové API `tngsmart.cz`. Pokud je `tngsmart.cz` v lokálním DNS přesměrován na HA globálně pro celou síť, nech zapnuté **`enable_https_relay: true`** (vyžaduje volný port `443` na hostiteli HA, aby odchozí HTTPS požadavky do `tngsmart.cz` i prohlížeč dál fungovaly), případně přesměruj DNS záznam jen pro MAC čerpadla.
-3. **`hybrid` (Local-First Proxy)** — čtení i ovládání z HA běží plně lokálně přes 130B binární protokol; když z HA nečeká žádný lokální příkaz, pasivně přepošle rámec na explicitní `cloud_ip` (`81.2.194.227`, s hlavičkou `Host: tngsmart.cz`, bez DNS překladu). Při výpadku internetu plynule funguje dál lokálně.
-4. **`local_offline` (Lokální offline)** — 100 % lokální čtení i ovládání bez přístupu k internetu a bez zadávání hesla k `tngsmart.cz`.
+3. **`hybrid` (Local-First Proxy)** — čtení i ovládání z HA běží plně lokálně přes 130B binární protokol; když z HA nečeká žádný lokální příkaz, pasivně přepošle rámec na explicitní `cloud_ip` (`81.2.194.227`, s hlavičkou `Host: tngsmart.cz`, bez DNS překladu). Více změn naklikaných po sobě se automaticky slučuje do jednoho rámce (bez zamykání UI) s optimistickým zobrazením a živým odpočtem do nejbližšího 60s dotazu čerpadla. Při výpadku internetu plynule funguje dál lokálně.
+4. **`local_offline` (Lokální offline)** — 100 % lokální čtení i ovládání se stejnou chytrou slučovací frontou a odpočtem, bez přístupu k internetu a bez zadávání hesla k `tngsmart.cz`.
 
 ### Nasazení lokálního režimu (Docker + Pi-hole)
 
@@ -223,13 +223,9 @@ Odpověď `204 No Content`. Čerpadlo změnu potvrdí asynchronně
 (`LastSettingsNotConfirmed` → `false`).
 
 ### Čekání na potvrzení čerpadlem
-Read-model (termostat i `MyInstallations`) nese `LastSettingsNotConfirmed`
-(a `AdvancedSettingsNotConfirmed`). Dokud je `true`, webové UI blokuje další
-změnu. Integrace se chová stejně: klient vyhodí `TngAirPendingError` a entita
-(`switch`/`number`/`climate`) odmítne zápis s hláškou *„Předchozí změna ještě
-nebyla potvrzena…"*. Stav je vidět na binary senzoru **Čeká na potvrzení**.
-Po potvrzení čerpadlem (asynchronně, obvykle minuty) příznak spadne na `false`
-a zápis je zase možný. Programově lze blokaci obejít `force=True`.
+V cloudových režimech (`cloud`, `local_read_cloud_write`) nese read-model příznak `LastSettingsNotConfirmed`. Dokud je `true`, webové UI blokuje další změnu a integrace se chová stejně (`TngAirPendingError`).
+
+V plně lokálních režimech (`hybrid`, `local_offline`) integrace používá **slučovací frontu s optimistickým stavem**: ovládání se nezamyká, více rychlých změn (např. opakované `+0,5 °C`, přepnutí boostu apod.) se sloučí do jediného 130B rámce a odešle při nejbližším 60s dotazu čerpadla (změny během čekání na `flag48 = 1` se plynule zařadí na další cyklus). Lovelace karta ukazuje živý odpočet do odeslání a potvrzení. Stav čekání zůstává vidět na diagnostickém binary senzoru **Čeká na potvrzení**.
 
 Mimo režim rozvrhu (`DayNightMode:false`) portál řídí jediný setpoint (`DayTemperature`), proto integrace zapisuje pouze `DayTemperature` a uloženou `NightTemperature` ponechává beze změny — přesně jako to dělá webové UI `tngsmart.cz`.
 

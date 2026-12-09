@@ -444,6 +444,105 @@ class LocalCommand:
         """True when no overrides are present."""
         return not self.has_thermostat_changes and not self.has_basic_changes
 
+    def merge(self, other: LocalCommand) -> LocalCommand:
+        """Return a new ``LocalCommand`` combining ``self`` with non-None fields from ``other``."""
+        merged = LocalCommand(
+            day_temperature=(
+                other.day_temperature
+                if other.day_temperature is not None
+                else self.day_temperature
+            ),
+            night_temperature=(
+                other.night_temperature
+                if other.night_temperature is not None
+                else self.night_temperature
+            ),
+            day_night_enabled=(
+                other.day_night_enabled
+                if other.day_night_enabled is not None
+                else self.day_night_enabled
+            ),
+            weekly=(
+                [list(day) for day in other.weekly]
+                if other.weekly is not None
+                else (
+                    [list(day) for day in self.weekly]
+                    if self.weekly is not None
+                    else None
+                )
+            ),
+            heating_on=(
+                other.heating_on if other.heating_on is not None else self.heating_on
+            ),
+            heating_mode=(
+                other.heating_mode
+                if other.heating_mode is not None
+                else self.heating_mode
+            ),
+            equit_curve=(
+                other.equit_curve
+                if other.equit_curve is not None
+                else self.equit_curve
+            ),
+            heating_boost=(
+                other.heating_boost
+                if other.heating_boost is not None
+                else self.heating_boost
+            ),
+            heating_temp_const=(
+                other.heating_temp_const
+                if other.heating_temp_const is not None
+                else self.heating_temp_const
+            ),
+            boiler_on=(
+                other.boiler_on if other.boiler_on is not None else self.boiler_on
+            ),
+            boiler_boost=(
+                other.boiler_boost
+                if other.boiler_boost is not None
+                else self.boiler_boost
+            ),
+            boiler_temp=(
+                other.boiler_temp
+                if other.boiler_temp is not None
+                else self.boiler_temp
+            ),
+            pool_temp=(
+                other.pool_temp if other.pool_temp is not None else self.pool_temp
+            ),
+            equitherm_p20=(
+                other.equitherm_p20
+                if other.equitherm_p20 is not None
+                else self.equitherm_p20
+            ),
+            equitherm_p10=(
+                other.equitherm_p10
+                if other.equitherm_p10 is not None
+                else self.equitherm_p10
+            ),
+            equitherm_p0=(
+                other.equitherm_p0
+                if other.equitherm_p0 is not None
+                else self.equitherm_p0
+            ),
+            equitherm_m10=(
+                other.equitherm_m10
+                if other.equitherm_m10 is not None
+                else self.equitherm_m10
+            ),
+            equitherm_m20=(
+                other.equitherm_m20
+                if other.equitherm_m20 is not None
+                else self.equitherm_m20
+            ),
+        )
+        # Keep mutually-dependent boiler flags coherent when merged in sequence.
+        if other.boiler_on is False and other.boiler_boost is None:
+            merged.boiler_boost = False
+        elif other.boiler_boost is True and other.boiler_on is None and merged.boiler_on is False:
+            merged.boiler_on = True
+        return merged
+
 
 def build_response_plain(
     req_plain: bytes,
