@@ -270,3 +270,78 @@ set_diagnostics:
       description: 260 hex znaků (130 B), které se jednorázově pošlou beze změny místo příští odpovědi (replay zachyceného rámce).
       selector:
         text:
+
+set_thermostat_schedule:
+  name: Nastavit týdenní rozvrh termostatu
+  description: Zapíše týdenní denní/noční rozvrh (a volitelně denní/noční teplotu nebo aktivaci rozvrhu) v jediném požadavku. Dny lze zadat jako rozsah hodin (např. "6-8,16-22"), seznam hodin 0–23 nebo 24 boolean hodnot.
+  fields:
+    device_id:
+      name: Zařízení
+      description: Tepelné čerpadlo (volitelné, pokud máte jen jedno).
+      selector:
+        device:
+          integration: tngair
+    heat_pump_hash:
+      name: Hash čerpadla
+      selector:
+        text:
+    monday:
+      name: Pondělí (denní hodiny)
+      example: "6-8,16-22"
+      selector:
+        text:
+    tuesday:
+      name: Úterý (denní hodiny)
+      example: "6-8,16-22"
+      selector:
+        text:
+    wednesday:
+      name: Středa (denní hodiny)
+      example: "6-8,16-22"
+      selector:
+        text:
+    thursday:
+      name: Čtvrtek (denní hodiny)
+      example: "6-8,16-22"
+      selector:
+        text:
+    friday:
+      name: Pátek (denní hodiny)
+      example: "6-8,16-22"
+      selector:
+        text:
+    saturday:
+      name: Sobota (denní hodiny)
+      example: "6-22"
+      selector:
+        text:
+    sunday:
+      name: Neděle (denní hodiny)
+      example: "6-22"
+      selector:
+        text:
+    day_night_enabled:
+      name: Povolit denní/noční rozvrh
+      selector:
+        boolean:
+    day_temperature:
+      name: Denní teplota
+      selector:
+        number:
+          min: 5
+          max: 35
+          step: 0.5
+          unit_of_measurement: "°C"
+    night_temperature:
+      name: Noční teplota
+      selector:
+        number:
+          min: 5
+          max: 35
+          step: 0.5
+          unit_of_measurement: "°C"
+    force:
+      name: Vynutit zápis
+      default: false
+      selector:
+        boolean:

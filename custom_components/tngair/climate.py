@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import TngAirConfigEntry
-from .api import BasicSettings, ThermostatSettings
+from .api import WEEKDAYS, BasicSettings, ThermostatSettings
 from .const import (
     DOMAIN,
     EQUIT_CURVE_CUSTOM,
@@ -185,11 +185,21 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             else None
         )
 
+        weekly_schedule = {
+            day.lower(): (
+                [bool(h) for h in thermostat.weekly[idx][:24]]
+                if idx < len(thermostat.weekly) and len(thermostat.weekly[idx]) >= 24
+                else [False] * 24
+            )
+            for idx, day in enumerate(WEEKDAYS)
+        }
+
         return {
             "heat_pump_hash": self._hp_hash,
             "day_temperature": thermostat.day_temperature,
             "night_temperature": thermostat.night_temperature,
             "day_night_schedule_enabled": thermostat.day_night_enabled,
+            "weekly_schedule": weekly_schedule,
             "settings_pending_confirmation": bool(
                 thermostat.settings_pending or (basic and basic.pending)
             ),

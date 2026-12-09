@@ -110,7 +110,11 @@ class PendingLocalCommand:
 
 def _format_local_command(cmd: LocalCommand) -> str:
     """Return a compact string representation of non-None command overrides."""
-    parts = [f"{key}={val}" for key, val in asdict(cmd).items() if val is not None]
+    parts = [
+        "weekly=<7x24>" if key == "weekly" else f"{key}={val}"
+        for key, val in asdict(cmd).items()
+        if val is not None
+    ]
     return ", ".join(parts) if parts else "<empty>"
 
 
@@ -785,6 +789,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 cmd = LocalCommand(
                     heating_on=overrides.get("heating_on"),
                     heating_mode=overrides.get("heating_mode"),
+                    equit_curve=overrides.get("equit_curve"),
                     heating_boost=overrides.get("heating_boost"),
                     heating_temp_const=overrides.get("heating_temp_const"),
                     boiler_on=overrides.get("boiler_on"),
@@ -863,6 +868,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     day_temperature=overrides.get("day_temperature"),
                     night_temperature=overrides.get("night_temperature"),
                     day_night_enabled=overrides.get("day_night_enabled"),
+                    weekly=overrides.get("weekly"),
                 )
                 if cmd.is_empty:
                     return

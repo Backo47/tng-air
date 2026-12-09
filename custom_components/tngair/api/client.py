@@ -206,6 +206,7 @@ class TngAirClient:
         day_temperature: float | None = None,
         night_temperature: float | None = None,
         day_night_enabled: bool | None = None,
+        weekly: list[list[bool]] | None = None,
         force: bool = False,
     ) -> None:
         """Write thermostat settings via read-modify-write.
@@ -232,6 +233,7 @@ class TngAirClient:
             day_temperature=day_temperature,
             night_temperature=night_temperature,
             day_night_enabled=day_night_enabled,
+            weekly=weekly,
         )
         ident = self._identity
         safe_user = quote(ident.user_name, safe="")

@@ -18,8 +18,10 @@ from .const import (
     OPTION_TO_HEATING_MODE,
     SERVICE_SET_DIAGNOSTICS,
     SERVICE_SET_EQUITHERM_CURVE,
+    SERVICE_SET_THERMOSTAT_SCHEDULE,
     SERVICE_UPDATE_SETTINGS,
 )
+from .api.models import WEEKDAYS
 from .api.protocol import FRAME_LEN, MUTATION_NONE, MUTATIONS, decode_frame
 from .coordinator import TngAirCoordinator
 from .frontend import async_register_frontend
@@ -90,6 +92,66 @@ UPDATE_SETTINGS_SCHEMA = vol.Schema(
         vol.Optional("equitherm_p0"): _CURVE_POINT_VALIDATOR,
         vol.Optional("equitherm_m10"): _CURVE_POINT_VALIDATOR,
         vol.Optional("equitherm_m20"): _CURVE_POINT_VALIDATOR,
+        vol.Optional("force", default=False): cv.boolean,
+    }
+)
+
+
+_WEEKDAY_KEYS = tuple(day.lower() for day in WEEKDAYS)
+
+
+def _parse_day_hours(value: Any) -> list[bool]:
+    """Parse one weekday's 24-hour schedule from bool[24], hour-index list, or ranges."""
+    if isinstance(value, list):
+        if len(value) == 24 and all(isinstance(v, bool) for v in value):
+            return list(value)
+        hours = [False] * 24
+        for item in value:
+            if isinstance(item, bool):
+                raise vol.Invalid("Boolean schedule list must have exactly 24 items")
+            idx = int(item)
+            if not 0 <= idx <= 23:
+                raise vol.Invalid(f"Hour out of range 0..23: {idx}")
+            hours[idx] = True
+        return hours
+    if isinstance(value, str):
+        hours = [False] * 24
+        text = value.strip()
+        if not text:
+            return hours
+        for part in text.split(","):
+            token = part.strip()
+            if not token:
+                continue
+            if "-" in token:
+                lo_s, hi_s = token.split("-", 1)
+                lo, hi = int(lo_s.strip()), int(hi_s.strip())
+                if not (0 <= lo <= 23 and 0 <= hi <= 23 and lo <= hi):
+                    raise vol.Invalid(f"Invalid hour range: {token!r}")
+                for h in range(lo, hi + 1):
+                    hours[h] = True
+            else:
+                h = int(token)
+                if not 0 <= h <= 23:
+                    raise vol.Invalid(f"Hour out of range 0..23: {h}")
+                hours[h] = True
+        return hours
+    raise vol.Invalid("Expected 24 booleans, list of hours 0..23, or range string")
+
+
+_TEMP_HALF_STEP_VALIDATOR = vol.All(vol.Coerce(float), vol.Range(min=5.0, max=35.0))
+
+SET_THERMOSTAT_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
+        vol.Optional("heat_pump_hash"): cv.string,
+        **{
+            vol.Optional(day_key): _parse_day_hours
+            for day_key in _WEEKDAY_KEYS
+        },
+        vol.Optional("day_night_enabled"): cv.boolean,
+        vol.Optional("day_temperature"): _TEMP_HALF_STEP_VALIDATOR,
+        vol.Optional("night_temperature"): _TEMP_HALF_STEP_VALIDATOR,
         vol.Optional("force", default=False): cv.boolean,
     }
 )
@@ -274,6 +336,59 @@ def _register_services(hass: HomeAssistant) -> None:
             if inject is not None:
                 diag.inject_frame = inject
 
+    async def _handle_set_thermostat_schedule(call: ServiceCall) -> None:
+        coordinator, hp_hash = _resolve_target_pump(hass, call.data)
+        snap = coordinator.data.snapshots.get(hp_hash) if coordinator.data else None
+        thermostat_id = snap.raw.get("ThermostatId") if snap else None
+        if not thermostat_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="not_loaded"
+            )
+        thermostat = (
+            coordinator.data.thermostats.get(thermostat_id)
+            if coordinator.data
+            else None
+        )
+        if thermostat is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="not_loaded"
+            )
+
+        overrides: dict[str, Any] = {}
+        day_updates = {
+            idx: call.data[day_key]
+            for idx, day_key in enumerate(_WEEKDAY_KEYS)
+            if day_key in call.data
+        }
+        if day_updates:
+            weekly = [
+                list(thermostat.weekly[i])
+                if i < len(thermostat.weekly) and len(thermostat.weekly[i]) == 24
+                else [False] * 24
+                for i in range(7)
+            ]
+            for idx, hours in day_updates.items():
+                weekly[idx] = list(hours)
+            overrides["weekly"] = weekly
+        if "day_night_enabled" in call.data:
+            overrides["day_night_enabled"] = bool(call.data["day_night_enabled"])
+        if "day_temperature" in call.data:
+            overrides["day_temperature"] = round(
+                float(call.data["day_temperature"]) * 2
+            ) / 2
+        if "night_temperature" in call.data:
+            overrides["night_temperature"] = round(
+                float(call.data["night_temperature"]) * 2
+            ) / 2
+        if not overrides:
+            return
+        await coordinator.async_update_thermostat(
+            hp_hash,
+            thermostat_id,
+            force=bool(call.data.get("force", False)),
+            **overrides,
+        )
+
     if not hass.services.has_service(DOMAIN, SERVICE_SET_DIAGNOSTICS):
         hass.services.async_register(
             DOMAIN,
@@ -287,6 +402,13 @@ def _register_services(hass: HomeAssistant) -> None:
             SERVICE_SET_EQUITHERM_CURVE,
             _handle_set_equitherm_curve,
             schema=SET_EQUITHERM_CURVE_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_THERMOSTAT_SCHEDULE):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_THERMOSTAT_SCHEDULE,
+            _handle_set_thermostat_schedule,
+            schema=SET_THERMOSTAT_SCHEDULE_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_UPDATE_SETTINGS):
         hass.services.async_register(
@@ -348,6 +470,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> b
         ]
         if not other_loaded:
             hass.services.async_remove(DOMAIN, SERVICE_SET_EQUITHERM_CURVE)
+            hass.services.async_remove(DOMAIN, SERVICE_SET_THERMOSTAT_SCHEDULE)
             hass.services.async_remove(DOMAIN, SERVICE_UPDATE_SETTINGS)
             hass.services.async_remove(DOMAIN, SERVICE_SET_DIAGNOSTICS)
     return unload_ok

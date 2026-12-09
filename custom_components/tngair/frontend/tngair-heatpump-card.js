@@ -24,6 +24,16 @@ const PRESET_KEYS = [
   { key: "schedule", labelKey: "preset_schedule" },
 ];
 
+const SCHEDULE_DAYS = [
+  { key: "monday", cs: "Po", en: "Mon" },
+  { key: "tuesday", cs: "Út", en: "Tue" },
+  { key: "wednesday", cs: "St", en: "Wed" },
+  { key: "thursday", cs: "Čt", en: "Thu" },
+  { key: "friday", cs: "Pá", en: "Fri" },
+  { key: "saturday", cs: "So", en: "Sat" },
+  { key: "sunday", cs: "Ne", en: "Sun" },
+];
+
 const SERIES_META = [
   { role: "air_temp", labelKey: "series_air", color: "#38bdf8" },
   { role: "water_temp", labelKey: "series_water", color: "#f97316" },
@@ -91,6 +101,17 @@ const I18N = {
     curve_unsaved: "Neuložené změny křivky",
     cancel: "Zrušit",
     save_curve: "Uložit křivku",
+    sched_title: "Týdenní rozvrh",
+    sched_active: "Aktivní",
+    sched_edit: "Upravit",
+    sched_hide: "Skrýt",
+    sched_day: "Den",
+    sched_night: "Noc",
+    sched_hint: "Kliknutím nebo tažením přepínejte hodiny (Den / Noc)",
+    sched_copy_weekdays: "Po → Po–Pá",
+    sched_copy_weekend: "So → So–Ne",
+    sched_unsaved: "Neuložené změny rozvrhu",
+    sched_save: "Uložit rozvrh",
     history_title: "Průběh teplot (24 h)",
     refresh: "Obnovit graf",
     now: "Teď",
@@ -105,6 +126,7 @@ const I18N = {
     ed_entity: "Entita termostatu (volitelné — prázdné = automaticky)",
     ed_auto: "Automaticky",
     ed_schematic: "Zobrazit schéma čerpadla",
+    ed_schedule: "Zobrazit editor týdenního rozvrhu",
     ed_curve: "Zobrazit interaktivní ekvitermní křivku",
     ed_chart: "Zobrazit 24h graf teplot",
     ed_pool: "Zobrazit ovládání bazénu",
@@ -166,6 +188,17 @@ const I18N = {
     curve_unsaved: "Unsaved curve changes",
     cancel: "Cancel",
     save_curve: "Save curve",
+    sched_title: "Weekly schedule",
+    sched_active: "Active",
+    sched_edit: "Edit",
+    sched_hide: "Hide",
+    sched_day: "Day",
+    sched_night: "Night",
+    sched_hint: "Click or drag across hours to toggle Day / Night",
+    sched_copy_weekdays: "Mon → Mon–Fri",
+    sched_copy_weekend: "Sat → Sat–Sun",
+    sched_unsaved: "Unsaved schedule changes",
+    sched_save: "Save schedule",
     history_title: "Temperature history (24h)",
     refresh: "Refresh chart",
     now: "Now",
@@ -180,6 +213,7 @@ const I18N = {
     ed_entity: "Thermostat entity (optional — empty = automatic)",
     ed_auto: "Automatic",
     ed_schematic: "Show heat pump schematic",
+    ed_schedule: "Show weekly schedule editor",
     ed_curve: "Show interactive equitherm curve",
     ed_chart: "Show 24h temperature chart",
     ed_pool: "Show pool controls",
@@ -275,6 +309,7 @@ class TngAirHeatPumpCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = {
       show_schematic: true,
+      show_schedule: true,
       show_curve: true,
       show_chart: true,
       show_pool: false,
@@ -283,6 +318,9 @@ class TngAirHeatPumpCard extends HTMLElement {
     this._entities = {};
     this._draftCurve = null;
     this._draggingIdx = null;
+    this._scheduleOpen = false;
+    this._draftSchedule = null;
+    this._schedPainting = null;
     this._historyData = null;
     this._historyFetchedAt = 0;
     this._historyLoading = false;
@@ -300,6 +338,7 @@ class TngAirHeatPumpCard extends HTMLElement {
   static getStubConfig() {
     return {
       show_schematic: true,
+      show_schedule: true,
       show_curve: true,
       show_chart: true,
       show_pool: false,
@@ -309,6 +348,7 @@ class TngAirHeatPumpCard extends HTMLElement {
   setConfig(config) {
     this._config = {
       show_schematic: true,
+      show_schedule: true,
       show_curve: true,
       show_chart: true,
       show_pool: false,
@@ -322,6 +362,7 @@ class TngAirHeatPumpCard extends HTMLElement {
   getCardSize() {
     let size = 4;
     if (this._config.show_schematic) size += 2;
+    if (this._config.show_schedule && this._scheduleOpen) size += 3;
     if (this._config.show_curve) size += 3;
     if (this._config.show_chart) size += 3;
     return size;
@@ -329,7 +370,13 @@ class TngAirHeatPumpCard extends HTMLElement {
 
   _computeStateSignature() {
     const lang = getLang(this._hass);
-    const parts = [lang, JSON.stringify(this._config), String(this._toastMsg)];
+    const parts = [
+      lang,
+      JSON.stringify(this._config),
+      String(this._toastMsg),
+      String(this._scheduleOpen),
+      JSON.stringify(this._draftSchedule || {}),
+    ];
     const uniqueIds = [...new Set(Object.values(this._entities).filter(Boolean))].sort();
     for (const eid of uniqueIds) {
       const st = this._hass?.states?.[eid];
@@ -348,10 +395,13 @@ class TngAirHeatPumpCard extends HTMLElement {
             a.preset_mode,
             a.vacation_mode,
             a.vacation_temperature,
+            a.day_temperature,
+            a.night_temperature,
             a.heating_mode,
             a.equit_curve,
             a.settings_pending_confirmation,
             JSON.stringify(a.equitherm_curve || {}),
+            JSON.stringify(a.weekly_schedule || {}),
           ].join("|")
         );
       }
@@ -363,8 +413,8 @@ class TngAirHeatPumpCard extends HTMLElement {
     this._hass = hass;
     this._resolveEntities();
 
-    // Never disrupt an active pointer drag on the equitherm SVG.
-    if (this._draggingIdx !== null) {
+    // Never disrupt an active pointer drag on the equitherm SVG or schedule grid.
+    if (this._draggingIdx !== null || this._schedPainting !== null) {
       return;
     }
 
@@ -376,6 +426,13 @@ class TngAirHeatPumpCard extends HTMLElement {
       );
       if (matches) {
         this._draftCurve = null;
+        this._lastSignature = null;
+      }
+    }
+    if (this._draftSchedule) {
+      const liveSched = this._readLiveSchedule();
+      if (liveSched && this._schedulesEqual(this._draftSchedule, liveSched)) {
+        this._draftSchedule = null;
         this._lastSignature = null;
       }
     }
@@ -537,6 +594,33 @@ class TngAirHeatPumpCard extends HTMLElement {
 
   _activeCurve() {
     return this._draftCurve || this._readLiveCurve();
+  }
+
+  _readLiveSchedule() {
+    const raw = this._st("climate")?.attributes?.weekly_schedule;
+    if (!raw || typeof raw !== "object") return null;
+    const sched = {};
+    for (const d of SCHEDULE_DAYS) {
+      const arr = raw[d.key];
+      if (!Array.isArray(arr) || arr.length !== 24) return null;
+      sched[d.key] = arr.map(Boolean);
+    }
+    return sched;
+  }
+
+  _cloneSchedule(sched) {
+    const out = {};
+    for (const d of SCHEDULE_DAYS) {
+      out[d.key] = [...sched[d.key]];
+    }
+    return out;
+  }
+
+  _schedulesEqual(a, b) {
+    if (!a || !b) return false;
+    return SCHEDULE_DAYS.every((d) =>
+      a[d.key].every((val, idx) => Boolean(val) === Boolean(b[d.key][idx]))
+    );
   }
 
   _isPending() {
@@ -787,6 +871,61 @@ class TngAirHeatPumpCard extends HTMLElement {
       });
     }
 
+    const schedGrid = root.querySelector(".sched-grid");
+    if (schedGrid) {
+      const applyCell = (cell, value) => {
+        if (!cell || !this._draftSchedule) return;
+        const day = cell.dataset.day;
+        const hour = Number(cell.dataset.hour);
+        if (!day || !Number.isInteger(hour) || hour < 0 || hour > 23) return;
+        if (this._draftSchedule[day][hour] === value) return;
+        this._draftSchedule[day][hour] = value;
+        cell.classList.toggle("is-day", value);
+        cell.classList.toggle("is-night", !value);
+      };
+
+      const finishPaint = () => {
+        if (this._schedPainting === null) return;
+        this._schedPainting = null;
+        window.removeEventListener("pointerup", finishPaint);
+        window.removeEventListener("pointercancel", finishPaint);
+        const live = this._readLiveSchedule();
+        if (live && this._draftSchedule && this._schedulesEqual(this._draftSchedule, live)) {
+          this._draftSchedule = null;
+        }
+        this._lastSignature = null;
+        this._render();
+      };
+
+      schedGrid.addEventListener("pointerdown", (ev) => {
+        if (this._isPending()) return;
+        const cell = ev.target?.closest?.(".sched-cell");
+        if (!cell) return;
+        const live = this._readLiveSchedule();
+        if (!live) return;
+        ev.preventDefault();
+        if (!this._draftSchedule) {
+          this._draftSchedule = this._cloneSchedule(live);
+        }
+        const day = cell.dataset.day;
+        const hour = Number(cell.dataset.hour);
+        const nextVal = !this._draftSchedule[day][hour];
+        this._schedPainting = { value: nextVal };
+        applyCell(cell, nextVal);
+        window.addEventListener("pointerup", finishPaint);
+        window.addEventListener("pointercancel", finishPaint);
+      });
+
+      schedGrid.addEventListener("pointermove", (ev) => {
+        if (this._schedPainting === null) return;
+        const hit = this.shadowRoot?.elementFromPoint(ev.clientX, ev.clientY);
+        const cell = hit?.closest?.(".sched-cell");
+        if (cell) {
+          applyCell(cell, this._schedPainting.value);
+        }
+      });
+    }
+
     const chartSvg = root.querySelector(".history-svg");
     if (chartSvg) {
       chartSvg.addEventListener("pointermove", (ev) => {
@@ -870,6 +1009,57 @@ class TngAirHeatPumpCard extends HTMLElement {
 
     if (action === "refresh-history") {
       this._fetchHistory();
+      return;
+    }
+
+    if (action === "toggle-schedule-panel") {
+      this._scheduleOpen = !this._scheduleOpen;
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "sched-copy-weekdays") {
+      if (this._isPending()) return;
+      const base = this._draftSchedule || this._readLiveSchedule();
+      if (!base) return;
+      const next = this._cloneSchedule(base);
+      for (const k of ["tuesday", "wednesday", "thursday", "friday"]) {
+        next[k] = [...next.monday];
+      }
+      this._draftSchedule = next;
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "sched-copy-weekend") {
+      if (this._isPending()) return;
+      const base = this._draftSchedule || this._readLiveSchedule();
+      if (!base) return;
+      const next = this._cloneSchedule(base);
+      next.sunday = [...next.saturday];
+      this._draftSchedule = next;
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "sched-reset") {
+      this._draftSchedule = null;
+      this._lastSignature = null;
+      this._render();
+      return;
+    }
+
+    if (action === "sched-save") {
+      if (!this._draftSchedule || this._isPending()) return;
+      const payload = {};
+      if (hpHash) payload.heat_pump_hash = hpHash;
+      for (const d of SCHEDULE_DAYS) {
+        payload[d.key] = this._draftSchedule[d.key].map(Boolean);
+      }
+      this._callService("tngair", "set_thermostat_schedule", payload);
       return;
     }
 
@@ -964,7 +1154,10 @@ class TngAirHeatPumpCard extends HTMLElement {
         if (!eid || cur === null) break;
         const min = Number(st.attributes?.min ?? 15);
         const max = Number(st.attributes?.max ?? 60);
-        const next = clamp(Math.round(cur + Number(dataset.delta)), min, max);
+        const step = Number(st.attributes?.step ?? 1) || 1;
+        const raw = cur + Number(dataset.delta);
+        const snapped = Math.round(raw / step) * step;
+        const next = clamp(Number(snapped.toFixed(2)), min, max);
         this._callService("number", "set_value", { entity_id: eid, value: next });
         break;
       }
@@ -1304,6 +1497,115 @@ class TngAirHeatPumpCard extends HTMLElement {
     `;
   }
 
+  _renderScheduleEditor(lang, pending, climate, presetMode) {
+    const liveSched = this._readLiveSchedule();
+    if (!liveSched) return "";
+    const sched = this._draftSchedule || liveSched;
+    const dirty = this._draftSchedule !== null;
+    const expanded = this._scheduleOpen || dirty;
+    const isActive = presetMode === "schedule" || this._st("schedule_sw")?.state === "on";
+
+    const dayTemp = climate?.attributes?.day_temperature ?? climate?.attributes?.temperature ?? null;
+    const nightTemp = numVal(this._st("night_temp")) ?? climate?.attributes?.night_temperature ?? null;
+
+    const now = new Date();
+    const jsDay = now.getDay(); // 0=Sun..6=Sat
+    const nowDayIdx = jsDay === 0 ? 6 : jsDay - 1;
+    const nowHour = now.getHours();
+
+    if (!expanded) {
+      return `
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title-group">
+              <div class="section-title">${escapeHtml(t(lang, "sched_title"))}</div>
+              ${isActive ? `<span class="mini-pill pill-active">${escapeHtml(t(lang, "sched_active"))}</span>` : ""}
+            </div>
+            <button class="btn btn-ghost btn-sm" data-action="toggle-schedule-panel">${escapeHtml(t(lang, "sched_edit"))} ▾</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const hourHeaders = Array.from({ length: 24 }, (_, h) =>
+      h % 3 === 0 ? `<span class="sched-hr">${h}</span>` : `<span class="sched-hr"></span>`
+    ).join("");
+
+    const rowsHtml = SCHEDULE_DAYS.map((d, dIdx) => {
+      const cells = sched[d.key]
+        .map((isDay, h) => {
+          const isNow = dIdx === nowDayIdx && h === nowHour;
+          const lbl = `${d[lang]} ${String(h).padStart(2, "0")}:00 · ${t(lang, isDay ? "sched_day" : "sched_night")}`;
+          return `<div class="sched-cell ${isDay ? "is-day" : "is-night"} ${isNow ? "is-now" : ""}" data-day="${d.key}" data-hour="${h}" title="${escapeHtml(lbl)}"></div>`;
+        })
+        .join("");
+      return `
+        <div class="sched-row">
+          <span class="sched-day-lbl ${dIdx === nowDayIdx ? "is-today" : ""}">${escapeHtml(d[lang])}</span>
+          <div class="sched-cells">${cells}</div>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="section ${pending ? "is-disabled" : ""}">
+        <div class="section-head">
+          <div class="section-title-group">
+            <div class="section-title">${escapeHtml(t(lang, "sched_title"))}</div>
+            ${isActive ? `<span class="mini-pill pill-active">${escapeHtml(t(lang, "sched_active"))}</span>` : ""}
+          </div>
+          <button class="btn btn-ghost btn-sm" data-action="toggle-schedule-panel">${escapeHtml(t(lang, "sched_hide"))} ▴</button>
+        </div>
+
+        <div class="sched-meta-row">
+          <div class="sched-legend">
+            <span class="sched-leg-item"><span class="sched-swatch is-day"></span>${escapeHtml(t(lang, "sched_day"))}: <b>${fmtTemp(dayTemp)}</b></span>
+            <span class="sched-leg-item">
+              <span class="sched-swatch is-night"></span>${escapeHtml(t(lang, "sched_night"))}:
+              ${
+                this._entities.night_temp && nightTemp !== null
+                  ? `<span class="chip-stepper">
+                      <button class="mini-btn" data-action="number-step" data-role="night_temp" data-delta="-0.5" ${pending ? "disabled" : ""}>−</button>
+                      <b>${nightTemp.toFixed(1)}°</b>
+                      <button class="mini-btn" data-action="number-step" data-role="night_temp" data-delta="0.5" ${pending ? "disabled" : ""}>+</button>
+                    </span>`
+                  : `<b>${fmtTemp(nightTemp)}</b>`
+              }
+            </span>
+          </div>
+          <div class="sched-quick">
+            <button class="btn btn-ghost btn-xs" data-action="sched-copy-weekdays" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "sched_copy_weekdays"))}</button>
+            <button class="btn btn-ghost btn-xs" data-action="sched-copy-weekend" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "sched_copy_weekend"))}</button>
+          </div>
+        </div>
+
+        <div class="sched-hint">${escapeHtml(t(lang, "sched_hint"))}</div>
+
+        <div class="sched-grid">
+          <div class="sched-row sched-row-head">
+            <span class="sched-day-lbl"></span>
+            <div class="sched-cells">${hourHeaders}</div>
+          </div>
+          ${rowsHtml}
+        </div>
+
+        ${
+          dirty
+            ? `
+            <div class="save-bar">
+              <span>${escapeHtml(t(lang, "sched_unsaved"))}</span>
+              <div class="save-actions">
+                <button class="btn btn-ghost" data-action="sched-reset">${escapeHtml(t(lang, "cancel"))}</button>
+                <button class="btn btn-primary" data-action="sched-save" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "sched_save"))}</button>
+              </div>
+            </div>
+          `
+            : ""
+        }
+      </div>
+    `;
+  }
+
   _render() {
     if (!this.shadowRoot) return;
     const lang = getLang(this._hass);
@@ -1563,6 +1865,7 @@ class TngAirHeatPumpCard extends HTMLElement {
               : ""
           }
 
+          ${this._config.show_schedule !== false ? this._renderScheduleEditor(lang, pending, climate, presetMode) : ""}
           ${this._config.show_curve ? this._renderCurveEditor(schematicData, lang) : ""}
           ${this._config.show_chart ? this._renderHistoryChart(isEquitherm, lang) : ""}
         </div>
@@ -1875,6 +2178,74 @@ class TngAirHeatPumpCard extends HTMLElement {
       }
       .btn-primary { background: #f97316; color: #fff; }
       .btn-ghost { background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color, rgba(148, 163, 184, 0.35)); }
+      .btn-sm { padding: 4px 10px; font-size: 0.76rem; }
+      .btn-xs { padding: 3px 8px; font-size: 0.72rem; }
+      .section-title-group { display: flex; align-items: center; gap: 8px; }
+      .mini-pill {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .pill-active {
+        background: rgba(34, 197, 94, 0.18);
+        color: #4ade80;
+        border: 1px solid rgba(34, 197, 94, 0.35);
+      }
+      .sched-meta-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.78rem;
+      }
+      .sched-legend { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+      .sched-leg-item { display: inline-flex; align-items: center; gap: 5px; }
+      .sched-swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+      .sched-swatch.is-day { background: #f59e0b; }
+      .sched-swatch.is-night { background: rgba(99, 102, 241, 0.38); border: 1px solid rgba(129, 140, 248, 0.45); }
+      .sched-quick { display: flex; gap: 6px; }
+      .sched-hint { font-size: 0.72rem; color: var(--secondary-text-color); }
+      .sched-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        user-select: none;
+        touch-action: none;
+      }
+      .sched-row {
+        display: grid;
+        grid-template-columns: 28px 1fr;
+        align-items: center;
+        gap: 6px;
+      }
+      .sched-day-lbl {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--secondary-text-color);
+        text-align: right;
+      }
+      .sched-day-lbl.is-today { color: #f97316; }
+      .sched-cells {
+        display: grid;
+        grid-template-columns: repeat(24, minmax(0, 1fr));
+        gap: 2px;
+      }
+      .sched-hr {
+        font-size: 0.65rem;
+        color: var(--secondary-text-color);
+        text-align: left;
+      }
+      .sched-cell {
+        height: 20px;
+        border-radius: 3px;
+        cursor: pointer;
+        transition: background-color 0.08s ease;
+      }
+      .sched-cell.is-day { background: #f59e0b; }
+      .sched-cell.is-night { background: rgba(99, 102, 241, 0.25); }
+      .sched-cell.is-now { outline: 2px solid var(--primary-text-color, #fff); outline-offset: -1px; }
 
       .icon-btn {
         background: transparent;
@@ -1961,6 +2332,7 @@ class TngAirHeatPumpCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = {
       show_schematic: true,
+      show_schedule: true,
       show_curve: true,
       show_chart: true,
       show_pool: false,
@@ -2022,6 +2394,10 @@ class TngAirHeatPumpCardEditor extends HTMLElement {
         <label class="chk">
           <input type="checkbox" data-key="show_schematic" ${this._config.show_schematic !== false ? "checked" : ""} />
           <span>${escapeHtml(t(lang, "ed_schematic"))}</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" data-key="show_schedule" ${this._config.show_schedule !== false ? "checked" : ""} />
+          <span>${escapeHtml(t(lang, "ed_schedule"))}</span>
         </label>
         <label class="chk">
           <input type="checkbox" data-key="show_curve" ${this._config.show_curve !== false ? "checked" : ""} />

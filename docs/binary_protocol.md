@@ -127,6 +127,8 @@ P2W = [
 | **`49`** | `uint8` | **Režim termostatu (Rozvrh)** | `1` = ruční režim (`Standard`), `2` = týdenní rozvrh den/noc |
 | **`50..51`** | `uint16` LE | **Denní cílová teplota pokoje** (`°C × 10`) | Např. `215` = `21.5 °C`, `220` = `22.0 °C`, Dovolená `160` = `16.0 °C` |
 | **`52..53`** | `uint16` LE | **Noční cílová teplota pokoje** (`°C × 10`) | Stejný formát jako `50..51` |
+| **`54..74`** | `7 × uint24` LE | **Týdenní rozvrh termostatu (Po–Ne)** | 7 po sobě jdoucích 3bajtových little-endian bitmasek (Po = `54..56`, …, Ne = `72..74`); bit `h` (`0..23`) = hodina `h`, kde `1` = denní teplota, `0` = noční teplota. Např. `c0 01 7f` = hodiny `6–8` a `16–22`; `c0 ff 7f` = hodiny `6–22`. |
+| **`77`** | `uint8` | **Vybraná ekvitermní křivka (`EquitCurve`)** | `1..5` = přednastavené křivky `Křivka 1`–`5`, `6` = `Vlastní` křivka |
 | **`79..83`** | `5× uint8` | **Zapisovatelné body ekvitermní křivky** | `[+20°, +10°, 0°, -10°, -20°]` — po přijetí čerpadlem se promítnou i do `26..30` |
 | `123` | `uint8` | **Den v týdnu (ze serveru)** | .NET `DayOfWeek + 1`: `Ne=1, Po=2, Út=3, St=4, Čt=5, Pá=6, So=7`; v Pythonu `((dt.weekday() + 1) % 7) + 1` |
 | `124` | `uint8` | **Místní hodina (ze serveru)** | `0..23` (čerpadlo v REQ posílá `25` jako neplatný/výchozí čas před synchronizací) |
@@ -141,8 +143,7 @@ P2W = [
 | `4..6` | `09 01 00` | Konstantní napříč snímky |
 | `24` | `38` | Pevné / interní nastavení topného okruhu |
 | `42..43` | `62 0e` | Konstantní napříč snímky |
-| `54..74` | `c0 01 7f c0 01 7f c0 01 7f c0 01 7f c0 01 7f c0 ff 7f c0 ff 7f` | 7 × 3 bajty — pravděpodobně 24h bitmaska týdenního rozvrhu Po–Ne (`5×` pracovní dny `c0 01 7f`, `2×` víkend `c0 ff 7f`) |
-| `75..78` | `00 01 06 00` | Bajt `76` odpovídá `EquitCurve = 6` (`Vlastní` křivka) |
+| `75..76, 78` | `00 01`, `00` | Konstantní bajty kolem `plain[77]` (`EquitCurve`) |
 | `84..90` | `01 01 01 00 14 00 00 f6` | Pravděpodobně `ExtendedHeatSet` / pomocné limity a konstanty |
 | `91..121` | `ff` × 31 | Nevyužitá / výplňová oblast |
 | `122` | `02` | Konstantní napříč snímky |

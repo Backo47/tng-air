@@ -124,6 +124,23 @@
       },
       "uptime": {
         "name": "Doba běhu čerpadla"
+      },
+      "delta_t": {
+        "name": "Teplotní spád ΔT"
+      },
+      "operating_state": {
+        "name": "Provozní stav",
+        "state": {
+          "off": "Vypnuto",
+          "idle": "Pohotovost",
+          "heating": "Topí",
+          "boiler": "Ohřívá bojler",
+          "heating_and_boiler": "Topí + Bojler",
+          "vacation": "Dovolená"
+        }
+      },
+      "status_flags": {
+        "name": "Stavové bity čerpadla"
       }
     },
     "binary_sensor": {
@@ -173,6 +190,12 @@
       },
       "boiler_boost": {
         "name": "Boost bojleru"
+      },
+      "pool_boost": {
+        "name": "Boost bazénu"
+      },
+      "acc_secure": {
+        "name": "Ochrana akumulace"
       },
       "emergency_mode": {
         "name": "Nouzový režim"

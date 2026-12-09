@@ -124,6 +124,23 @@
       },
       "uptime": {
         "name": "Heat pump uptime"
+      },
+      "delta_t": {
+        "name": "Temperature delta ΔT"
+      },
+      "operating_state": {
+        "name": "Operating state",
+        "state": {
+          "off": "Off",
+          "idle": "Idle",
+          "heating": "Heating",
+          "boiler": "Heating boiler",
+          "heating_and_boiler": "Heating + Boiler",
+          "vacation": "Vacation"
+        }
+      },
+      "status_flags": {
+        "name": "Pump status bits"
       }
     },
     "binary_sensor": {
@@ -173,6 +190,12 @@
       },
       "boiler_boost": {
         "name": "Boiler boost"
+      },
+      "pool_boost": {
+        "name": "Pool boost"
+      },
+      "acc_secure": {
+        "name": "Accumulation protection"
       },
       "emergency_mode": {
         "name": "Emergency mode"

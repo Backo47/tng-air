@@ -129,11 +129,40 @@ def encode_frame(
     return bytes(wire)
 
 
+def decode_weekly_schedule(data: bytes) -> list[list[bool]]:
+    """Decode 21 bytes (``plain[54:75]``) into a 7x24 Monday-first day/night matrix."""
+    if len(data) != 21:
+        raise ValueError(f"Expected 21 schedule bytes, got {len(data)}")
+    weekly: list[list[bool]] = []
+    for day_idx in range(7):
+        off = day_idx * 3
+        mask = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16)
+        weekly.append([bool((mask >> hour) & 1) for hour in range(24)])
+    return weekly
+
+
+def encode_weekly_schedule(weekly: list[list[bool]]) -> bytes:
+    """Encode a 7x24 Monday-first day/night matrix into 21 bytes (``plain[54:75]``)."""
+    out = bytearray(21)
+    for day_idx in range(min(7, len(weekly))):
+        hours = weekly[day_idx]
+        mask = 0
+        for hour in range(min(24, len(hours))):
+            if hours[hour]:
+                mask |= 1 << hour
+        off = day_idx * 3
+        out[off] = mask & 0xFF
+        out[off + 1] = (mask >> 8) & 0xFF
+        out[off + 2] = (mask >> 16) & 0xFF
+    return bytes(out)
+
+
 @dataclass
 class LocalTelemetry:
     """Decoded fields from a 128-byte plaintext heat pump frame."""
 
     magic: int
+    header_bytes: bytes
     status_byte: int
     boiler_demand: bool
     op_temp_1: float
@@ -149,6 +178,7 @@ class LocalTelemetry:
     mode_equitherm: bool
     heating_boost: bool
     heating_temp_const: int
+    equit_curve: int
     active_equitherm_curve: dict[str, int]
     custom_equitherm_curve: dict[str, int]
     boiler_byte: int
@@ -162,6 +192,7 @@ class LocalTelemetry:
     thermostat_mode: int
     day_temperature: float
     night_temperature: float
+    weekly_schedule: list[list[bool]]
     day_of_week: int
     hour: int
     minute: int
@@ -210,11 +241,12 @@ class LocalTelemetry:
         existing_weekly: list[list[bool]] | None = None,
     ) -> ThermostatSettings:
         """Build a ``ThermostatSettings`` compatible with existing HA entities."""
-        weekly = (
-            existing_weekly
-            if existing_weekly is not None
-            else [[False] * 24 for _ in range(7)]
-        )
+        if self.weekly_schedule and len(self.weekly_schedule) == 7:
+            weekly = [list(day) for day in self.weekly_schedule]
+        elif existing_weekly is not None:
+            weekly = existing_weekly
+        else:
+            weekly = [[False] * 24 for _ in range(7)]
         return ThermostatSettings(
             thermostat_id=thermostat_id,
             heat_pump_hash=hp_hash,
@@ -249,11 +281,16 @@ class LocalTelemetry:
         effective_mac = (
             existing_basic.mac if existing_basic and existing_basic.mac else mac
         )
+        effective_curve = (
+            self.equit_curve
+            if 1 <= self.equit_curve <= 6
+            else prev_heat.get("EquitCurve", 6)
+        )
         body: dict[str, Any] = {
             "HeatSet": {
                 "Heat": self.heating_on,
                 "HeatingMode": 1 if self.mode_equitherm else 0,
-                "EquitCurve": prev_heat.get("EquitCurve", 6),
+                "EquitCurve": effective_curve,
                 "Boost": self.heating_boost,
                 "EmergencyMode": bool(prev_heat.get("EmergencyMode", False)),
                 "ExtendedHeatSet": dict(prev_ext),
@@ -299,9 +336,12 @@ def decode_telemetry(plain: bytes) -> LocalTelemetry:
 
     active_curve = {k: plain[26 + idx] for idx, k in enumerate(_CURVE_ORDER)}
     custom_curve = {k: plain[79 + idx] for idx, k in enumerate(_CURVE_ORDER)}
+    raw_curve_id = plain[77]
+    equit_curve = raw_curve_id if 1 <= raw_curve_id <= 6 else 6
 
     return LocalTelemetry(
         magic=plain[0],
+        header_bytes=plain[1:7],
         status_byte=b3,
         boiler_demand=bool(b3 & STATUS_BIT_BOILER_ACTIVE),
         op_temp_1=_s16(7),
@@ -317,6 +357,7 @@ def decode_telemetry(plain: bytes) -> LocalTelemetry:
         mode_equitherm=bool(b23 & HEAT_BIT_EQUITHERM),
         heating_boost=bool(b23 & HEAT_BIT_BOOST_REQ),
         heating_temp_const=plain[25],
+        equit_curve=equit_curve,
         active_equitherm_curve=active_curve,
         custom_equitherm_curve=custom_curve,
         boiler_byte=b31,
@@ -330,6 +371,7 @@ def decode_telemetry(plain: bytes) -> LocalTelemetry:
         thermostat_mode=plain[49],
         day_temperature=_u16(50) / 10.0,
         night_temperature=_u16(52) / 10.0,
+        weekly_schedule=decode_weekly_schedule(plain[54:75]),
         day_of_week=plain[123],
         hour=plain[124],
         minute=plain[125],
@@ -344,9 +386,11 @@ class LocalCommand:
     day_temperature: float | None = None
     night_temperature: float | None = None
     day_night_enabled: bool | None = None
+    weekly: list[list[bool]] | None = None
 
     heating_on: bool | None = None
     heating_mode: int | None = None
+    equit_curve: int | None = None
     heating_boost: bool | None = None
     heating_temp_const: int | None = None
     boiler_on: bool | None = None
@@ -368,6 +412,7 @@ class LocalCommand:
                 self.day_temperature,
                 self.night_temperature,
                 self.day_night_enabled,
+                self.weekly,
             )
         )
 
@@ -379,6 +424,7 @@ class LocalCommand:
             for val in (
                 self.heating_on,
                 self.heating_mode,
+                self.equit_curve,
                 self.heating_boost,
                 self.heating_temp_const,
                 self.boiler_on,
@@ -436,6 +482,8 @@ def build_response_plain(
                 struct.pack_into("<H", rsp, 50, round(command.day_temperature * 10))
             if command.night_temperature is not None:
                 struct.pack_into("<H", rsp, 52, round(command.night_temperature * 10))
+            if command.weekly is not None:
+                rsp[54:75] = encode_weekly_schedule(command.weekly)
 
         if command.has_basic_changes:
             b23 = rsp[23] & 0x7F
@@ -478,6 +526,9 @@ def build_response_plain(
                 if command.pool_temp is not None
                 else (rsp[35] or default_pool_temp)
             )
+
+            if command.equit_curve is not None:
+                rsp[77] = int(command.equit_curve)
 
             for idx, val in (
                 (79, command.equitherm_p20),

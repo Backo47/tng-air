@@ -48,6 +48,8 @@ interpolate_equitherm = models.interpolate_equitherm
 decode_frame = protocol.decode_frame
 encode_frame = protocol.encode_frame
 decode_telemetry = protocol.decode_telemetry
+decode_weekly_schedule = protocol.decode_weekly_schedule
+encode_weekly_schedule = protocol.encode_weekly_schedule
 build_response_plain = protocol.build_response_plain
 LocalCommand = protocol.LocalCommand
 
@@ -126,6 +128,11 @@ def main() -> None:
     check("body has 7 weekdays", sorted(k for k in body if k in models.WEEKDAYS), sorted(models.WEEKDAYS))
     check("body Monday preserved", body["Monday"], expected_hours)
     check("body Monday len", len(body["Monday"]), 24)
+
+    custom_weekly = [[h in (7, 8, 19, 20) for h in range(24)] for _ in range(7)]
+    body_w = ts.to_write_body(weekly=custom_weekly)
+    check("body weekly override Monday", body_w["Monday"], custom_weekly[0])
+    check("body weekly override Sunday", body_w["Sunday"], custom_weekly[6])
 
     print("\nuser identity parse:")
     page = 'x UserId = 2255; y UserName = "SobekM"; z UserIdHash = "B9B8AA760101E4";'
@@ -305,6 +312,16 @@ def main() -> None:
     check("sat_req day_temp", t2.day_temperature, 21.5)
     check("sat_req flag48", t2.handshake_flag, 0)
     check("sat_req comp37", t2.compressor_freq, 34)
+    check("sat_req equit_curve", t2.equit_curve, 6)
+    check("sat_req status_byte", t2.status_byte, 0x0B)
+    check("sat_req header_bytes", t2.header_bytes, bytes.fromhex("d1820b090100"))
+    exp_wkday = [h in (6, 7, 8, 16, 17, 18, 19, 20, 21, 22) for h in range(24)]
+    exp_wkend = [6 <= h <= 22 for h in range(24)]
+    check("sat_req weekly Mon", t2.weekly_schedule[0], exp_wkday)
+    check("sat_req weekly Fri", t2.weekly_schedule[4], exp_wkday)
+    check("sat_req weekly Sat", t2.weekly_schedule[5], exp_wkend)
+    check("sat_req weekly Sun", t2.weekly_schedule[6], exp_wkend)
+    check("sat_req weekly round-trip", encode_weekly_schedule(t2.weekly_schedule), p2[54:75])
     check("sat_req round-trip", encode_frame(p2, k2), vec_sat_req)
     check("sat_req auto-key round-trip", encode_frame(p2), vec_sat_req)
     check("sat_req key salt", protocol.derive_key_salt(vec_sat_req, k2), 0xB2)
@@ -380,6 +397,23 @@ def main() -> None:
     check("vacation night==16.0", vac_tel.night_temperature, 16.0)
     check("vacation boiler_on==False", vac_tel.boiler_on, False)
 
+    # Weekly schedule + equitherm curve selection in local response
+    new_weekly = [[(h % 2 == 0) for h in range(24)] for _ in range(7)]
+    sched_rsp = build_response_plain(
+        p2,
+        sat_dt,
+        LocalCommand(
+            day_night_enabled=True,
+            weekly=new_weekly,
+            equit_curve=3,
+        ),
+    )
+    sched_tel = decode_telemetry(sched_rsp)
+    check("sched flag48==2", sched_tel.handshake_flag, 2)
+    check("sched mode49==2", sched_tel.thermostat_mode, 2)
+    check("sched equit_curve==3", sched_tel.equit_curve, 3)
+    check("sched weekly matches", sched_tel.weekly_schedule, new_weekly)
+
     print("\ndiagnostic mutations of a real cloud write frame:")
     check("mutate same key is bit-identical",
           protocol.mutate_frame(vec_sat_rsp, "reencode_same_key"), vec_sat_rsp)
@@ -407,6 +441,7 @@ def main() -> None:
     bs_loc = t2.to_basic_settings("0000aabbccddeeff", mac="AABBCCDDEEFF", pending=False)
     check("bridge snap air", snap_loc.air_temperature, -3.6)
     check("bridge ts day", ts_loc.day_temperature, 21.5)
+    check("bridge ts weekly Mon", ts_loc.weekly[0], exp_wkday)
     check("bridge bs equit_curve", bs_loc.equit_curve, 6)
     check("bridge bs curve P0", bs_loc.equitherm_curve["P0"], 38)
 
@@ -441,7 +476,7 @@ def main() -> None:
         pending=False,
         existing_basic=bs_cloud,
     )
-    check("merge preserves equit_curve", bs_merged.equit_curve, 3)
+    check("merge updates equit_curve from telemetry", bs_merged.equit_curve, t2.equit_curve)
     check("merge preserves emergency_mode", bs_merged.emergency_mode, True)
     check("merge preserves pool_on", bs_merged.pool_on, True)
     check("merge preserves acc_secure", bs_merged.acc_secure, False)

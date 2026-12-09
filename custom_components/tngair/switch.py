@@ -61,6 +61,21 @@ SWITCHES: tuple[TngAirSwitchDescription, ...] = (
         write_key="boiler_boost",
     ),
     TngAirSwitchDescription(
+        key="pool_boost",
+        translation_key="pool_boost",
+        icon="mdi:pool-thermometer",
+        value_fn=lambda s: s.pool_boost,
+        write_key="pool_boost",
+    ),
+    TngAirSwitchDescription(
+        key="acc_secure",
+        translation_key="acc_secure",
+        icon="mdi:shield-check",
+        entity_category=EntityCategory.CONFIG,
+        value_fn=lambda s: s.acc_secure,
+        write_key="acc_secure",
+    ),
+    TngAirSwitchDescription(
         key="emergency_mode",
         translation_key="emergency_mode",
         icon="mdi:alert-octagon",

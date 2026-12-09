@@ -14,7 +14,7 @@ MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 # Connection modes & local/hybrid server configuration.
 CONF_CONNECTION_MODE = "connection_mode"
@@ -85,6 +85,7 @@ VACATION_STORE_VERSION = 1
 
 # Domain services.
 SERVICE_SET_EQUITHERM_CURVE = "set_equitherm_curve"
+SERVICE_SET_THERMOSTAT_SCHEDULE = "set_thermostat_schedule"
 SERVICE_UPDATE_SETTINGS = "update_settings"
 SERVICE_SET_DIAGNOSTICS = "set_diagnostics"
 

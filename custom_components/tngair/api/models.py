@@ -200,6 +200,7 @@ class ThermostatSettings:
         day_temperature: float | None = None,
         night_temperature: float | None = None,
         day_night_enabled: bool | None = None,
+        weekly: list[list[bool]] | None = None,
     ) -> dict[str, Any]:
         """Build the settings POST body, overriding only what is given.
 
@@ -209,6 +210,7 @@ class ThermostatSettings:
         day = self.day_temperature if day_temperature is None else day_temperature
         night = self.night_temperature if night_temperature is None else night_temperature
         mode = self.day_night_enabled if day_night_enabled is None else day_night_enabled
+        source_weekly = self.weekly if weekly is None else weekly
 
         body: dict[str, Any] = {
             "DayTemperature": day,
@@ -216,9 +218,9 @@ class ThermostatSettings:
             "DayNightMode": mode,
         }
         for index, name in enumerate(WEEKDAYS):
-            hours = self.weekly[index] if index < len(self.weekly) else [False] * 24
+            hours = source_weekly[index] if index < len(source_weekly) else [False] * 24
             # Normalise to exactly 24 entries.
-            body[name] = (hours + [False] * 24)[:24]
+            body[name] = ([bool(h) for h in hours] + [False] * 24)[:24]
         return body
 
     def is_day_period(self, dt: datetime) -> bool:

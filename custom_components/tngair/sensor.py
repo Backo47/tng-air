@@ -17,6 +17,7 @@ from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import TngAirConfigEntry
 from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
@@ -119,6 +120,15 @@ LOCAL_SENSORS: tuple[TngAirLocalSensorDescription, ...] = (
         value_fn=lambda t: t.op_temp_4,
     ),
     TngAirLocalSensorDescription(
+        key="delta_t",
+        translation_key="delta_t",
+        icon="mdi:thermometer-lines",
+        device_class=getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None),
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: round(t.op_temp_1 - t.op_temp_2, 1),
+    ),
+    TngAirLocalSensorDescription(
         key="compressor_frequency",
         translation_key="compressor_frequency",
         icon="mdi:engine",
@@ -161,6 +171,7 @@ async def async_setup_entry(
                     for description in SENSORS
                 )
                 new_entities.append(TngAirEquithermTargetSensor(coordinator, hp_hash))
+                new_entities.append(TngAirOperatingStateSensor(coordinator, hp_hash))
                 new_entities.append(TngAirLastDataSensor(coordinator, hp_hash))
 
         for hp_hash in coordinator.data.local_telemetry:
@@ -170,6 +181,7 @@ async def async_setup_entry(
                     TngAirLocalSensor(coordinator, hp_hash, description)
                     for description in LOCAL_SENSORS
                 )
+                new_entities.append(TngAirStatusFlagsSensor(coordinator, hp_hash))
 
         if new_entities:
             async_add_entities(new_entities)
@@ -285,3 +297,132 @@ class TngAirLastDataSensor(TngAirEntity, SensorEntity):
         """Return UTC timestamp of the last pump report."""
         snap = self.snapshot
         return snap.last_data if snap else None
+
+
+OPERATING_STATES: list[str] = [
+    "off",
+    "idle",
+    "heating",
+    "boiler",
+    "heating_and_boiler",
+    "vacation",
+]
+
+
+class TngAirOperatingStateSensor(TngAirEntity, SensorEntity):
+    """High-level operating state of the heat pump (off/idle/heating/boiler/vacation)."""
+
+    _attr_translation_key = "operating_state"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = OPERATING_STATES
+    _attr_icon = "mdi:state-machine"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the operating state sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_operating_state"
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the current operating mode derived from live telemetry or snapshot."""
+        snap = self.snapshot
+        if snap is None:
+            return None
+
+        vacation = self.coordinator.get_vacation_state(self._hp_hash)
+        if vacation.active:
+            return "vacation"
+
+        data = self.coordinator.data
+        basic = data.basic_settings.get(self._hp_hash) if data else None
+        telemetry = data.local_telemetry.get(self._hp_hash) if data else None
+
+        heating_enabled = basic.heating_on if basic is not None else snap.heating_on
+        boiler_enabled = basic.boiler_on if basic is not None else snap.boiler_on
+        if not heating_enabled and not boiler_enabled:
+            return "off"
+
+        if telemetry is not None:
+            comp_running = telemetry.compressor_freq > 0
+            boiler_boost = bool(basic.boiler_boost) if basic is not None else telemetry.boiler_boost
+            boiler_setpoint = basic.boiler_temp if basic is not None else telemetry.boiler_temp
+            heating_boiler_now = (
+                comp_running
+                and boiler_enabled
+                and (
+                    not heating_enabled
+                    or boiler_boost
+                    or (
+                        (boiler_setpoint is None or telemetry.boiler_temperature < boiler_setpoint)
+                        and telemetry.op_temp_1 >= telemetry.boiler_temperature + 0.5
+                    )
+                )
+            )
+            tid = snap.raw.get("ThermostatId")
+            thermostat = data.thermostats.get(tid) if (data and tid) else None
+            target_temp = (
+                thermostat.active_target_temperature(dt_util.now())
+                if thermostat is not None
+                else None
+            )
+            heating_house_now = heating_enabled and (
+                target_temp is None or telemetry.room_temperature < target_temp + 0.1
+            )
+            if heating_boiler_now and heating_house_now:
+                return "heating_and_boiler"
+            if heating_boiler_now:
+                return "boiler"
+            if comp_running and heating_enabled:
+                return "heating"
+            return "idle"
+
+        if snap.heating_on and snap.boiler_on:
+            return "heating_and_boiler"
+        if snap.heating_on:
+            return "heating"
+        if snap.boiler_on:
+            return "boiler"
+        return "idle"
+
+
+class TngAirStatusFlagsSensor(TngAirEntity, SensorEntity):
+    """Diagnostic bitmask sensor exposing raw pump status/relay byte ``plain[3]``."""
+
+    _attr_translation_key = "status_flags"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:chip"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the status flags diagnostic sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_status_flags"
+
+    @property
+    def _telemetry(self) -> LocalTelemetry | None:
+        return (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """Hex representation of ``plain[3]`` (e.g. ``0x0B``) so HA records every flip."""
+        telemetry = self._telemetry
+        return f"0x{telemetry.status_byte:02X}" if telemetry is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose individual bits (bit0..bit7) and header bytes for live analysis."""
+        telemetry = self._telemetry
+        if telemetry is None:
+            return {}
+        b3 = telemetry.status_byte
+        return {
+            "raw_int": b3,
+            "binary": f"{b3:08b}",
+            **{f"bit{i}": bool((b3 >> i) & 1) for i in range(8)},
+            "heat_byte": f"0x{telemetry.heat_byte:02X}",
+            "boiler_byte": f"0x{telemetry.boiler_byte:02X}",
+            "header_b1_b6": telemetry.header_bytes.hex(),
+        }
