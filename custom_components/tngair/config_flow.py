@@ -17,6 +17,11 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -24,6 +29,16 @@ from homeassistant.helpers.selector import (
 
 from .api import TngAirAuthError, TngAirClient, TngAirError
 from .const import (
+    ADAPTIVE_AGGRESSIVENESS_OPTIONS,
+    CONF_ADAPTIVE_AGGRESSIVENESS,
+    CONF_ADAPTIVE_MAX_OFFSET,
+    CONF_ADAPTIVE_MAX_WATER_TEMP,
+    CONF_ADAPTIVE_MIN_WATER_TEMP,
+    CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY,
+    CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY,
+    CONF_ADAPTIVE_ROOM_TEMP_ENTITY,
+    CONF_ADAPTIVE_UPDATE_INTERVAL,
+    CONF_ADAPTIVE_WEATHER_ENTITY,
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
@@ -33,6 +48,11 @@ from .const import (
     CONF_SCAN_INTERVAL,
     CONF_USERNAME,
     CONNECTION_MODES,
+    DEFAULT_ADAPTIVE_AGGRESSIVENESS,
+    DEFAULT_ADAPTIVE_MAX_OFFSET,
+    DEFAULT_ADAPTIVE_MAX_WATER_TEMP,
+    DEFAULT_ADAPTIVE_MIN_WATER_TEMP,
+    DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
     DEFAULT_LOCAL_HOST,
@@ -376,7 +396,16 @@ class TngAirOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 1: pick connection mode."""
+        """Options menu: choose between connection settings and adaptive equitherm."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["connection", "adaptive"],
+        )
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick connection mode."""
         current_mode = str(self._cur(CONF_CONNECTION_MODE, MODE_CLOUD))
         if user_input is not None:
             self._selected_mode = str(user_input[CONF_CONNECTION_MODE])
@@ -393,7 +422,158 @@ class TngAirOptionsFlow(OptionsFlow):
                 ): _mode_selector()
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="connection", data_schema=schema)
+
+    async def async_step_adaptive(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure sensors and safety limits for adaptive equitherm control."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            min_w = int(user_input[CONF_ADAPTIVE_MIN_WATER_TEMP])
+            max_w = int(user_input[CONF_ADAPTIVE_MAX_WATER_TEMP])
+            if min_w >= max_w:
+                errors[CONF_ADAPTIVE_MAX_WATER_TEMP] = "min_ge_max"
+            else:
+                new_options = {
+                    **self.config_entry.options,
+                    CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY: user_input.get(
+                        CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY
+                    )
+                    or None,
+                    CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY: user_input.get(
+                        CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY
+                    )
+                    or None,
+                    CONF_ADAPTIVE_WEATHER_ENTITY: user_input.get(
+                        CONF_ADAPTIVE_WEATHER_ENTITY
+                    )
+                    or None,
+                    CONF_ADAPTIVE_ROOM_TEMP_ENTITY: user_input.get(
+                        CONF_ADAPTIVE_ROOM_TEMP_ENTITY
+                    )
+                    or None,
+                    CONF_ADAPTIVE_AGGRESSIVENESS: str(
+                        user_input[CONF_ADAPTIVE_AGGRESSIVENESS]
+                    ),
+                    CONF_ADAPTIVE_MIN_WATER_TEMP: min_w,
+                    CONF_ADAPTIVE_MAX_WATER_TEMP: max_w,
+                    CONF_ADAPTIVE_MAX_OFFSET: int(
+                        user_input[CONF_ADAPTIVE_MAX_OFFSET]
+                    ),
+                    CONF_ADAPTIVE_UPDATE_INTERVAL: int(
+                        user_input[CONF_ADAPTIVE_UPDATE_INTERVAL]
+                    ),
+                }
+                return self.async_create_entry(data=new_options)
+
+        def _opt_entity(key: str) -> vol.Optional:
+            cur = self._cur(key, None)
+            if cur:
+                return vol.Optional(key, description={"suggested_value": cur})
+            return vol.Optional(key)
+
+        schema = vol.Schema(
+            {
+                _opt_entity(CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="temperature")
+                ),
+                _opt_entity(CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="humidity")
+                ),
+                _opt_entity(CONF_ADAPTIVE_WEATHER_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="weather")
+                ),
+                _opt_entity(CONF_ADAPTIVE_ROOM_TEMP_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="temperature")
+                ),
+                vol.Required(
+                    CONF_ADAPTIVE_AGGRESSIVENESS,
+                    default=str(
+                        self._cur(
+                            CONF_ADAPTIVE_AGGRESSIVENESS,
+                            DEFAULT_ADAPTIVE_AGGRESSIVENESS,
+                        )
+                    ),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(ADAPTIVE_AGGRESSIVENESS_OPTIONS),
+                        mode=SelectSelectorMode.DROPDOWN,
+                        translation_key=CONF_ADAPTIVE_AGGRESSIVENESS,
+                    )
+                ),
+                vol.Required(
+                    CONF_ADAPTIVE_MIN_WATER_TEMP,
+                    default=int(
+                        self._cur(
+                            CONF_ADAPTIVE_MIN_WATER_TEMP,
+                            DEFAULT_ADAPTIVE_MIN_WATER_TEMP,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=15,
+                        max=40,
+                        step=1,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ADAPTIVE_MAX_WATER_TEMP,
+                    default=int(
+                        self._cur(
+                            CONF_ADAPTIVE_MAX_WATER_TEMP,
+                            DEFAULT_ADAPTIVE_MAX_WATER_TEMP,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=30,
+                        max=55,
+                        step=1,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ADAPTIVE_MAX_OFFSET,
+                    default=int(
+                        self._cur(
+                            CONF_ADAPTIVE_MAX_OFFSET, DEFAULT_ADAPTIVE_MAX_OFFSET
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=2,
+                        max=10,
+                        step=1,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+                vol.Required(
+                    CONF_ADAPTIVE_UPDATE_INTERVAL,
+                    default=int(
+                        self._cur(
+                            CONF_ADAPTIVE_UPDATE_INTERVAL,
+                            DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=10,
+                        max=60,
+                        step=5,
+                        unit_of_measurement="min",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="adaptive", data_schema=schema, errors=errors
+        )
 
     async def async_step_local_read_cloud_write(
         self, user_input: dict[str, Any] | None = None

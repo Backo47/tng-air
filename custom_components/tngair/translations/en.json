@@ -66,7 +66,8 @@
     "error": {
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
-      "invalid_ip": "Enter a valid literal IP address (not a hostname)."
+      "invalid_ip": "Enter a valid literal IP address (not a hostname).",
+      "min_ge_max": "Minimum water temperature must be lower than maximum."
     },
     "abort": {
       "already_configured": "This configuration is already added.",
@@ -81,6 +82,13 @@
         "local_read_cloud_write": "Local Read + Cloud Control",
         "hybrid": "Hybrid (Local-First Proxy)",
         "local_offline": "Local Offline (100% no internet)"
+      }
+    },
+    "adaptive_aggressiveness": {
+      "options": {
+        "gentle": "Gentle (slow corrections)",
+        "balanced": "Balanced (recommended)",
+        "responsive": "Responsive (faster corrections)"
       }
     }
   },
@@ -141,6 +149,9 @@
       },
       "status_flags": {
         "name": "Pump status bits"
+      },
+      "adaptive_water_offset": {
+        "name": "Adaptive equitherm offset"
       }
     },
     "binary_sensor": {
@@ -208,6 +219,9 @@
       },
       "vacation_boiler_off": {
         "name": "Turn off boiler during vacation"
+      },
+      "adaptive_equitherm": {
+        "name": "Adaptive equitherm control"
       }
     },
     "number": {
@@ -266,9 +280,40 @@
   "options": {
     "step": {
       "init": {
+        "title": "TnG-Air settings",
+        "description": "Choose what you want to configure.",
+        "menu_options": {
+          "connection": "Connection mode & server",
+          "adaptive": "Adaptive equitherm control"
+        }
+      },
+      "connection": {
         "title": "TnG-Air connection mode",
         "data": {
           "connection_mode": "Connection mode"
+        }
+      },
+      "adaptive": {
+        "title": "Adaptive equitherm control",
+        "description": "Automatically shifts your saved equitherm curve using room temperature feedback (PI), outdoor humidity in the frost zone, weather/forecast, and self-learned house heat-loss buckets. Enable it via the Adaptive equitherm control switch.",
+        "data": {
+          "adaptive_outdoor_temp_entity": "External outdoor temperature sensor (optional)",
+          "adaptive_outdoor_humidity_entity": "External outdoor humidity sensor (optional)",
+          "adaptive_weather_entity": "Weather / forecast entity (optional)",
+          "adaptive_room_temp_entity": "Room temperature sensor (optional)",
+          "adaptive_aggressiveness": "Controller responsiveness",
+          "adaptive_min_water_temp": "Minimum heating water temperature",
+          "adaptive_max_water_temp": "Maximum heating water temperature",
+          "adaptive_max_offset": "Maximum curve shift (±)",
+          "adaptive_update_interval": "Minimum write interval to heat pump"
+        },
+        "data_description": {
+          "adaptive_outdoor_temp_entity": "Leave empty to use the heat pump's own outdoor sensor.",
+          "adaptive_outdoor_humidity_entity": "Compensates frost/defrost capacity loss around -2 to +6 °C with high humidity.",
+          "adaptive_weather_entity": "Accounts for clouds, wind, humidity fallback, and 3-6h hourly temperature forecast.",
+          "adaptive_room_temp_entity": "Leave empty to use the TnG-Air room thermostat.",
+          "adaptive_max_offset": "Maximum °C shift allowed above or below your baseline equitherm curve.",
+          "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes."
         }
       },
       "cloud": {
@@ -314,7 +359,8 @@
     "error": {
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
-      "invalid_ip": "Enter a valid literal IP address (not a hostname)."
+      "invalid_ip": "Enter a valid literal IP address (not a hostname).",
+      "min_ge_max": "Minimum water temperature must be lower than maximum."
     }
   },
   "exceptions": {

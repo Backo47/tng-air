@@ -16,6 +16,7 @@ from .const import (
     DOMAIN,
     OPTION_TO_EQUIT_CURVE,
     OPTION_TO_HEATING_MODE,
+    SERVICE_RESET_ADAPTIVE_LEARNING,
     SERVICE_SET_DIAGNOSTICS,
     SERVICE_SET_EQUITHERM_CURVE,
     SERVICE_SET_THERMOSTAT_SCHEDULE,
@@ -389,6 +390,14 @@ def _register_services(hass: HomeAssistant) -> None:
             **overrides,
         )
 
+    async def _handle_reset_adaptive_learning(call: ServiceCall) -> None:
+        if call.data.get("device_id") or call.data.get("heat_pump_hash"):
+            coordinator, hp_hash = _resolve_target_pump(hass, call.data)
+            await coordinator.async_reset_adaptive_learning(hp_hash)
+            return
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            await entry.runtime_data.async_reset_adaptive_learning(None)
+
     if not hass.services.has_service(DOMAIN, SERVICE_SET_DIAGNOSTICS):
         hass.services.async_register(
             DOMAIN,
@@ -416,6 +425,18 @@ def _register_services(hass: HomeAssistant) -> None:
             SERVICE_UPDATE_SETTINGS,
             _handle_update_settings,
             schema=UPDATE_SETTINGS_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_RESET_ADAPTIVE_LEARNING):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RESET_ADAPTIVE_LEARNING,
+            _handle_reset_adaptive_learning,
+            schema=vol.Schema(
+                {
+                    vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
+                    vol.Optional("heat_pump_hash"): cv.string,
+                }
+            ),
         )
 
 
@@ -473,6 +494,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TngAirConfigEntry) -> b
             hass.services.async_remove(DOMAIN, SERVICE_SET_THERMOSTAT_SCHEDULE)
             hass.services.async_remove(DOMAIN, SERVICE_UPDATE_SETTINGS)
             hass.services.async_remove(DOMAIN, SERVICE_SET_DIAGNOSTICS)
+            hass.services.async_remove(DOMAIN, SERVICE_RESET_ADAPTIVE_LEARNING)
     return unload_ok
 
 

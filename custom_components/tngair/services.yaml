@@ -345,3 +345,18 @@ set_thermostat_schedule:
       default: false
       selector:
         boolean:
+
+reset_adaptive_learning:
+  name: Vynulovat naučené adaptivní korekce
+  description: Vymaže naučená teplotní pásma a integrační složku adaptivního ekvitermního řízení (základní křivka zůstane zachována).
+  fields:
+    device_id:
+      name: Zařízení
+      description: Tepelné čerpadlo (volitelné — bez zadání vymaže učení u všech čerpadel).
+      selector:
+        device:
+          integration: tngair
+    heat_pump_hash:
+      name: Hash čerpadla
+      selector:
+        text:

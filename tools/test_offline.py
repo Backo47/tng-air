@@ -37,6 +37,18 @@ protocol = importlib.util.module_from_spec(_proto_spec)
 sys.modules[_proto_spec.name] = protocol
 _proto_spec.loader.exec_module(protocol)
 
+_root_pkg = types.ModuleType("tngair_root")
+_root_pkg.__path__ = [str(_api_dir.parent)]
+sys.modules[_root_pkg.__name__] = _root_pkg
+sys.modules["tngair_root.api"] = _pkg
+sys.modules["tngair_root.api.models"] = models
+_adaptive_spec = importlib.util.spec_from_file_location(
+    "tngair_root.adaptive", _api_dir.parent / "adaptive.py"
+)
+adaptive = importlib.util.module_from_spec(_adaptive_spec)
+sys.modules[_adaptive_spec.name] = adaptive
+_adaptive_spec.loader.exec_module(adaptive)
+
 SERIES_KEYS = models.SERIES_KEYS
 SNAPSHOT_RE = models.SNAPSHOT_RE
 HeatPumpSnapshot = models.HeatPumpSnapshot
@@ -496,6 +508,98 @@ def main() -> None:
     check("merge preserves cloud mac", bs_merged.mac, "CLOUDMAC1234")
     check("merge updates boiler_temp from telemetry", bs_merged.boiler_temp, t2.boiler_temp)
     check("merge updates heating_on from telemetry", bs_merged.heating_on, t2.heating_on)
+
+    print("\nadaptive equitherm controller (PI, frost humidity, weather, forecast, learning):")
+    base_curve = {"P20": 15, "P10": 25, "P0": 38, "M10": 45, "M20": 50}
+    ad_cfg = adaptive.AdaptiveConfig(
+        aggressiveness="balanced",
+        min_water_temp=18,
+        max_water_temp=50,
+        max_offset=6.0,
+        update_interval_min=20,
+    )
+    ad_state = adaptive.AdaptiveState(enabled=True, baseline_curve=dict(base_curve), last_eval_ts=1000.0)
+
+    # Cloudy +3 C, 92% RH, windy, cold front -5 C, house lagging at 21.0 vs 21.5 C
+    d1 = adaptive.evaluate_adaptive(
+        ad_state,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=1000.0 + 1800.0,  # +30 min
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            room_temp=21.0,
+            target_room_temp=21.5,
+            outdoor_temp=3.0,
+            outdoor_humidity=92.0,
+            weather_condition="cloudy",
+            wind_speed_kmh=25.0,
+            forecast_delta_c=-5.0,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive active status", d1.status, "active")
+    check("adaptive frost humidity boost > 1.0", d1.humidity_term > 1.0, True)
+    check("adaptive weather+wind boost > 0.5", d1.weather_term > 0.5, True)
+    check("adaptive cold forecast preheat > 0.5", d1.forecast_term > 0.5, True)
+    check("adaptive P+I positive", d1.p_term > 1.0 and d1.i_term > 0.0, True)
+    check("adaptive writes positive shift", d1.should_write and d1.applied_offset >= 3, True)
+    check("adaptive clamps M20 at max_water_temp=50", d1.target_curve["M20"], 50)
+    check("adaptive clamps P20 at min_water_temp=18", d1.target_curve["P20"] >= 18, True)
+    ad_state.last_applied_offset = d1.applied_offset
+    ad_state.last_write_ts = 2800.0
+
+    # Boiler pause freezes integral and suppresses writes
+    i_before = ad_state.integral
+    d_boiler = adaptive.evaluate_adaptive(
+        ad_state,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=2800.0 + 1800.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=True,
+            room_temp=20.0,
+            target_room_temp=21.5,
+            outdoor_temp=3.0,
+            current_curve=d1.target_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive pauses on boiler", d_boiler.status, "paused_boiler")
+    check("adaptive boiler pause keeps integral", ad_state.integral, i_before)
+    check("adaptive boiler pause skips write", d_boiler.should_write, False)
+
+    # Steady-state bumpless self-learning over 60 minutes transfers part of I into bucket
+    ad_state.integral = 2.0
+    ad_state.steady_minutes = 0.0
+    ad_state.last_eval_ts = 5000.0
+    d_learn = adaptive.evaluate_adaptive(
+        ad_state,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=5000.0 + 3600.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            room_temp=21.5,
+            target_room_temp=21.5,
+            outdoor_temp=3.2,
+            outdoor_humidity=88.0,
+            weather_condition="cloudy",
+            current_curve=d1.target_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive bucket key +3_humid", d_learn.bucket_key, "+3_humid")
+    check("adaptive learned_updated True", d_learn.learned_updated, True)
+    check("adaptive bumpless sum I+L preserved", round(d_learn.i_term + d_learn.learned_term, 2), 2.0)
+    check("adaptive persisted round-trip", adaptive.AdaptiveState.from_dict(ad_state.to_dict()).learned_buckets["+3_humid"].samples, 1)
 
     print()
     if failures:

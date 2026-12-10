@@ -120,6 +120,7 @@ async def async_setup_entry(
                     )
                 entities.append(TngAirVacationSwitch(coordinator, hp_hash))
                 entities.append(TngAirVacationBoilerOffSwitch(coordinator, hp_hash))
+                entities.append(TngAirAdaptiveSwitch(coordinator, hp_hash))
         if entities:
             async_add_entities(entities)
 
@@ -248,3 +249,36 @@ class TngAirVacationBoilerOffSwitch(TngAirEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_vacation_boiler_off(self._hp_hash, False)
+
+
+class TngAirAdaptiveSwitch(TngAirEntity, SwitchEntity):
+    """Enable/disable self-learning adaptive equitherm water temperature control."""
+
+    _attr_translation_key = "adaptive_equitherm"
+    _attr_icon = "mdi:thermostat-auto"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the adaptive equitherm switch."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_adaptive_equitherm"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.get_adaptive_state(self._hp_hash).enabled
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        state = self.coordinator.get_adaptive_state(self._hp_hash)
+        decision = self.coordinator.get_adaptive_decision(self._hp_hash)
+        return {
+            "status": decision.status if decision else ("active" if state.enabled else "disabled"),
+            "applied_offset": state.last_applied_offset or 0,
+            "baseline_curve": state.baseline_curve,
+            "learned_buckets_count": len(state.learned_buckets),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_adaptive_enabled(self._hp_hash, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_adaptive_enabled(self._hp_hash, False)

@@ -95,6 +95,16 @@ const I18N = {
     mode_label: "Režim",
     mode_eq: "Ekviterm",
     mode_const: "Konstantní",
+    adaptive_label: "Adaptivní",
+    adaptive_pi: "PI",
+    adaptive_rh: "Vlhkost",
+    adaptive_weather: "Počasí",
+    adaptive_forecast: "Předpověď",
+    adaptive_learned: "Naučeno",
+    adaptive_buckets: "{n} pásem",
+    adaptive_paused_boiler: "Pozastaveno (ohřev bojleru)",
+    adaptive_paused_vacation: "Pozastaveno (Dovolená)",
+    adaptive_paused_off: "Pozastaveno (topení vypnuto)",
     const_water_title: "Konstantní teplota topné vody",
     curve_title: "Ekvitermní křivka",
     curve_target_pill: "Cíl vody: {t}",
@@ -188,6 +198,16 @@ const I18N = {
     mode_label: "Mode",
     mode_eq: "Equitherm",
     mode_const: "Constant",
+    adaptive_label: "Adaptive",
+    adaptive_pi: "PI",
+    adaptive_rh: "Humidity",
+    adaptive_weather: "Weather",
+    adaptive_forecast: "Forecast",
+    adaptive_learned: "Learned",
+    adaptive_buckets: "{n} buckets",
+    adaptive_paused_boiler: "Paused (heating boiler)",
+    adaptive_paused_vacation: "Paused (Vacation)",
+    adaptive_paused_off: "Paused (heating off)",
     const_water_title: "Constant heating water temperature",
     curve_title: "Equitherm curve",
     curve_target_pill: "Water target: {t}",
@@ -553,6 +573,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "boiler_temperature" || /_(boiler_temperature|teplota_bojleru)$/.test(slug)) assign("boiler_temp");
         else if (tk === "accumulation_temperature" || /_(accumulation_temperature|teplota_akumulace)$/.test(slug)) assign("acc_temp");
         else if (tk === "compressor_frequency" || icon === "mdi:engine" || /compressor_frequency|frekvence_kompresoru/.test(slug)) assign("compressor_freq");
+        else if (tk === "adaptive_water_offset" || icon === "mdi:tune-vertical" || /adaptive_water_offset|adaptivni_korekce/.test(slug)) assign("adaptive_offset");
         else if (tk === "last_data" || dc === "timestamp") assign("last_data");
       } else if (domain === "binary_sensor") {
         if (tk === "heating_on" || /_(heating_on|topeni)$/.test(slug)) assign("heating_on_bin");
@@ -573,6 +594,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "day_night_schedule" || icon === "mdi:calendar-clock") assign("schedule_sw");
         else if (tk === "vacation_mode" || (icon === "mdi:airplane" && domain === "switch")) assign("vacation_sw");
         else if (tk === "vacation_boiler_off" || icon === "mdi:water-boiler-off") assign("vacation_boiler_sw");
+        else if (tk === "adaptive_equitherm" || icon === "mdi:thermostat-auto" || /adaptive_equitherm|adaptivni_ekviterm/.test(slug)) assign("adaptive_sw");
       } else if (domain === "number") {
         if (tk === "heating_water_temp" || /_(heating_water_temp|teplota_topne_vody)$/.test(slug)) assign("water_setpoint");
         else if (tk === "boiler_temp" || /_(boiler_temp|teplota_bojleru)$/.test(slug)) assign("boiler_setpoint");
@@ -1359,6 +1381,59 @@ class TngAirHeatPumpCard extends HTMLElement {
     const calcWater = interpolateCurve(airTemp, curve);
     const curveSelect = this._st("equitherm_curve")?.state || "custom";
     const pending = this._isPending();
+    const adaptiveSw = this._st("adaptive_sw");
+    const adaptiveOn = adaptiveSw?.state === "on";
+    const adaptiveOffSt = this._st("adaptive_offset");
+    const adaptiveAttrs = adaptiveOffSt?.attributes || {};
+    const adaptiveStatus = adaptiveAttrs.status || (adaptiveOn ? "active" : "disabled");
+    const adaptiveOffset = Number(adaptiveOffSt?.state ?? adaptiveAttrs.applied_offset ?? 0);
+    const baselineCurve = adaptiveOn
+      ? adaptiveAttrs.baseline_curve || adaptiveSw?.attributes?.baseline_curve || null
+      : null;
+
+    let baselineLinePts = "";
+    if (baselineCurve && CURVE_POINTS.every((p) => Number.isFinite(Number(baselineCurve[p.key])))) {
+      baselineLinePts = CURVE_POINTS.map((p, idx) =>
+        this._svgCoordsForPoint(idx, Number(baselineCurve[p.key]))
+      )
+        .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+        .join(" ");
+    }
+
+    let adaptiveBarHtml = "";
+    if (adaptiveOn) {
+      const fmtSigned = (v, digits = 1) => {
+        const n = Number(v || 0);
+        return `${n >= 0 ? "+" : ""}${n.toFixed(digits)}`;
+      };
+      let detail = "";
+      if (adaptiveStatus === "paused_boiler") detail = t(lang, "adaptive_paused_boiler");
+      else if (adaptiveStatus === "paused_vacation") detail = t(lang, "adaptive_paused_vacation");
+      else if (adaptiveStatus === "paused_off") detail = t(lang, "adaptive_paused_off");
+      else {
+        const parts = [];
+        const piSum = Number(adaptiveAttrs.p_term || 0) + Number(adaptiveAttrs.i_term || 0);
+        if (Math.abs(piSum) >= 0.05) parts.push(`${t(lang, "adaptive_pi")} ${fmtSigned(piSum)}`);
+        if (Math.abs(Number(adaptiveAttrs.humidity_term || 0)) >= 0.05)
+          parts.push(`${t(lang, "adaptive_rh")} ${fmtSigned(adaptiveAttrs.humidity_term)}`);
+        if (Math.abs(Number(adaptiveAttrs.weather_term || 0)) >= 0.05)
+          parts.push(`${t(lang, "adaptive_weather")} ${fmtSigned(adaptiveAttrs.weather_term)}`);
+        if (Math.abs(Number(adaptiveAttrs.forecast_term || 0)) >= 0.05)
+          parts.push(`${t(lang, "adaptive_forecast")} ${fmtSigned(adaptiveAttrs.forecast_term)}`);
+        if (Math.abs(Number(adaptiveAttrs.learned_term || 0)) >= 0.05)
+          parts.push(`${t(lang, "adaptive_learned")} ${fmtSigned(adaptiveAttrs.learned_term)}`);
+        const bCount = Number(adaptiveAttrs.learned_buckets_count || 0);
+        if (bCount > 0) parts.push(t(lang, "adaptive_buckets", { n: bCount }));
+        detail = parts.join(" · ");
+      }
+      const offBadge = `${adaptiveOffset >= 0 ? "+" : ""}${Math.round(adaptiveOffset)} °C`;
+      adaptiveBarHtml = `
+        <div class="adaptive-bar">
+          <span class="adaptive-badge">${escapeHtml(t(lang, "adaptive_label"))} ${escapeHtml(offBadge)}</span>
+          ${detail ? `<span class="adaptive-detail">${escapeHtml(detail)}</span>` : ""}
+        </div>
+      `;
+    }
 
     const coords = CURVE_POINTS.map((p, idx) =>
       this._svgCoordsForPoint(idx, curve[p.key])
@@ -1390,6 +1465,8 @@ class TngAirHeatPumpCard extends HTMLElement {
           </div>
         </div>
 
+        ${adaptiveBarHtml}
+
         <svg viewBox="0 0 460 210" class="curve-svg ${pending ? "is-disabled" : ""}">
           <defs>
             <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1417,6 +1494,11 @@ class TngAirHeatPumpCard extends HTMLElement {
           }).join("")}
 
           <polygon points="${areaPts}" fill="url(#eqGrad)" class="curve-area" />
+          ${
+            baselineLinePts
+              ? `<polyline points="${baselineLinePts}" fill="none" stroke="var(--secondary-text-color, #94a3b8)" stroke-width="1.8" stroke-dasharray="5 4" opacity="0.7" />`
+              : ""
+          }
           <polyline points="${linePts}" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="curve-line" />
 
           ${
@@ -1926,6 +2008,19 @@ class TngAirHeatPumpCard extends HTMLElement {
                 : ""
             }
             ${
+              this._entities.adaptive_sw
+                ? (() => {
+                    const adOn = this._st("adaptive_sw")?.state === "on";
+                    const adOff = numVal(this._st("adaptive_offset"));
+                    const adSuffix =
+                      adOn && adOff !== null
+                        ? ` (${adOff >= 0 ? "+" : ""}${Math.round(adOff)}°)`
+                        : "";
+                    return `<button class="chip ${adOn ? "chip-adaptive" : ""}" data-action="toggle-switch" data-role="adaptive_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "adaptive_label"))}: ${escapeHtml(onOff(adOn))}${escapeHtml(adSuffix)}</button>`;
+                  })()
+                : ""
+            }
+            ${
               this._config.show_pool && this._entities.pool_sw
                 ? `<div class="chip-group">
                     <button class="chip ${poolSwOn ? "chip-boiler" : ""}" data-action="toggle-switch" data-role="pool_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "pool_label"))}: ${escapeHtml(onOff(poolSwOn))}</button>
@@ -2176,6 +2271,20 @@ class TngAirHeatPumpCard extends HTMLElement {
       .chip-boiler { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.5); color: #38bdf8; }
       .chip-warn { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.5); color: #f59e0b; }
       .chip-eq { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #22c55e; }
+      .chip-adaptive { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.5); color: #c084fc; }
+      .adaptive-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        background: rgba(168, 85, 247, 0.12);
+        border: 1px solid rgba(168, 85, 247, 0.3);
+        font-size: 0.76rem;
+      }
+      .adaptive-badge { font-weight: 700; color: #c084fc; white-space: nowrap; }
+      .adaptive-detail { color: var(--secondary-text-color); }
       .chip-stepper {
         display: inline-flex;
         align-items: center;

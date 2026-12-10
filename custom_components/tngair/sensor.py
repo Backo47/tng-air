@@ -171,6 +171,7 @@ async def async_setup_entry(
                     for description in SENSORS
                 )
                 new_entities.append(TngAirEquithermTargetSensor(coordinator, hp_hash))
+                new_entities.append(TngAirAdaptiveOffsetSensor(coordinator, hp_hash))
                 new_entities.append(TngAirOperatingStateSensor(coordinator, hp_hash))
                 new_entities.append(TngAirLastDataSensor(coordinator, hp_hash))
 
@@ -426,3 +427,71 @@ class TngAirStatusFlagsSensor(TngAirEntity, SensorEntity):
             "boiler_byte": f"0x{telemetry.boiler_byte:02X}",
             "header_b1_b6": telemetry.header_bytes.hex(),
         }
+
+
+class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
+    """Current parallel shift (°C) applied by the adaptive equitherm controller."""
+
+    _attr_translation_key = "adaptive_water_offset"
+    _attr_device_class = _TEMP_DELTA_DEVICE_CLASS
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:tune-vertical"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the adaptive water offset sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_adaptive_water_offset"
+
+    @property
+    def native_value(self) -> float:
+        """Return the current applied curve shift in °C (0.0 when disabled)."""
+        state = self.coordinator.get_adaptive_state(self._hp_hash)
+        if not state.enabled:
+            return 0.0
+        decision = self.coordinator.get_adaptive_decision(self._hp_hash)
+        if decision is not None:
+            return float(decision.applied_offset)
+        return float(state.last_applied_offset or 0)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose full transparent breakdown of every adaptive control layer."""
+        state = self.coordinator.get_adaptive_state(self._hp_hash)
+        decision = self.coordinator.get_adaptive_decision(self._hp_hash)
+        learned_map = {
+            key: round(bucket.offset, 2)
+            for key, bucket in sorted(state.learned_buckets.items())
+        }
+        attrs: dict[str, Any] = {
+            "enabled": state.enabled,
+            "status": decision.status if decision else ("active" if state.enabled else "disabled"),
+            "baseline_curve": state.baseline_curve,
+            "learned_buckets_count": len(state.learned_buckets),
+            "learned_buckets": learned_map,
+        }
+        if decision is not None:
+            attrs.update(
+                {
+                    "total_offset": decision.total_offset,
+                    "applied_offset": decision.applied_offset,
+                    "base_water_temp": decision.base_water_temp,
+                    "effective_water_temp": decision.effective_water_temp,
+                    "p_term": decision.p_term,
+                    "i_term": decision.i_term,
+                    "humidity_term": decision.humidity_term,
+                    "weather_term": decision.weather_term,
+                    "forecast_term": decision.forecast_term,
+                    "learned_term": decision.learned_term,
+                    "bucket_key": decision.bucket_key,
+                    "room_temp": decision.room_temp,
+                    "target_room_temp": decision.target_room_temp,
+                    "outdoor_temp": decision.outdoor_temp,
+                    "outdoor_humidity": decision.outdoor_humidity,
+                    "weather_condition": decision.weather_condition,
+                    "wind_speed_kmh": decision.wind_speed_kmh,
+                    "forecast_delta_c": decision.forecast_delta_c,
+                }
+            )
+        return attrs

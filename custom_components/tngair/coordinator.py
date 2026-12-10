@@ -19,6 +19,14 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .adaptive import (
+    AdaptiveConfig,
+    AdaptiveDecision,
+    AdaptiveInputs,
+    AdaptiveState,
+    evaluate_adaptive,
+    normalize_curve,
+)
 from .api import (
     BasicSettings,
     HeatPumpSnapshot,
@@ -36,6 +44,16 @@ from .api import (
 )
 from .api.protocol import HANDSHAKE_CONFIRMED, HANDSHAKE_IDLE, derive_key_salt
 from .const import (
+    ADAPTIVE_STORE_VERSION,
+    CONF_ADAPTIVE_AGGRESSIVENESS,
+    CONF_ADAPTIVE_MAX_OFFSET,
+    CONF_ADAPTIVE_MAX_WATER_TEMP,
+    CONF_ADAPTIVE_MIN_WATER_TEMP,
+    CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY,
+    CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY,
+    CONF_ADAPTIVE_ROOM_TEMP_ENTITY,
+    CONF_ADAPTIVE_UPDATE_INTERVAL,
+    CONF_ADAPTIVE_WEATHER_ENTITY,
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
@@ -44,6 +62,11 @@ from .const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
     CONF_USERNAME,
+    DEFAULT_ADAPTIVE_AGGRESSIVENESS,
+    DEFAULT_ADAPTIVE_MAX_OFFSET,
+    DEFAULT_ADAPTIVE_MAX_WATER_TEMP,
+    DEFAULT_ADAPTIVE_MIN_WATER_TEMP,
+    DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
     DEFAULT_LOCAL_HOST,
@@ -52,6 +75,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_VACATION_TEMP,
     DOMAIN,
+    EQUIT_CURVE_CUSTOM,
+    HEATING_MODE_EQUITHERM,
     LOCAL_PENDING_MAX_CYCLES,
     LOCAL_STATE_STORE_VERSION,
     MODE_CLOUD,
@@ -68,6 +93,7 @@ _T = TypeVar("_T")
 _LOCAL_SAVE_INTERVAL_S = 600.0  # Throttle periodic plaintext cache writes to disk.
 _CLOUD_WRITE_PENDING_TTL_S = 180.0
 _PUMP_POLL_INTERVAL_S = 60.0
+_FORECAST_CACHE_TTL_S = 1800.0  # Refresh hourly weather forecast every 30 min.
 
 
 @dataclass
@@ -187,6 +213,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         )
         self._vacation: dict[str, VacationState] = {}
 
+        self._adaptive_store: Store[dict[str, dict[str, Any]]] = Store(
+            hass, ADAPTIVE_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.adaptive"
+        )
+        self._adaptive: dict[str, AdaptiveState] = {}
+        self._adaptive_decisions: dict[str, AdaptiveDecision] = {}
+        self._adaptive_locks: dict[str, asyncio.Lock] = {}
+        self._forecast_cache: tuple[float, str, float | None] | None = None
+
         self._local_store: Store[dict[str, Any]] = Store(
             hass, LOCAL_STATE_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.local"
         )
@@ -236,6 +270,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             self._vacation = {
                 hp_hash: VacationState.from_dict(item)
                 for hp_hash, item in raw_vac.items()
+                if isinstance(item, dict)
+            }
+
+        raw_adaptive = await self._adaptive_store.async_load()
+        if isinstance(raw_adaptive, dict):
+            self._adaptive = {
+                hp_hash: AdaptiveState.from_dict(item)
+                for hp_hash, item in raw_adaptive.items()
                 if isinstance(item, dict)
             }
 
@@ -379,6 +421,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             self._local_server = None
         if self._local_dirty:
             await self._async_save_local_state(force=True)
+        if self._adaptive:
+            await self._async_save_adaptive_state()
 
     # --- Local frame handling ---------------------------------------------
 
@@ -619,6 +663,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             )
         )
 
+        if self.get_adaptive_state(hp_hash).enabled:
+            self.hass.async_create_task(self._async_evaluate_adaptive(hp_hash))
+
         return encode_frame(rsp_plain, key_salt=key_salt), should_forward
 
     # --- Cloud polling & auth ---------------------------------------------
@@ -789,12 +836,19 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             if tid and tid in thermostats:
                 thermostats[tid].settings_pending = True
 
-        return TngAirData(
+        data = TngAirData(
             snapshots=snapshots,
             thermostats=thermostats,
             basic_settings=basic_settings,
             local_telemetry=existing_local,
         )
+        if self.connection_mode == MODE_CLOUD:
+            for hp_hash in snapshots:
+                if self.get_adaptive_state(hp_hash).enabled:
+                    self.hass.async_create_task(
+                        self._async_evaluate_adaptive(hp_hash, data_override=data)
+                    )
+        return data
 
     async def _fetch_snapshots(self) -> dict[str, HeatPumpSnapshot]:
         """Return live snapshots keyed by hash."""
@@ -962,9 +1016,27 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         }
 
     async def async_update_basic_settings(
-        self, hp_hash: str, *, force: bool = False, **overrides: Any
+        self,
+        hp_hash: str,
+        *,
+        force: bool = False,
+        from_adaptive: bool = False,
+        **overrides: Any,
     ) -> None:
         """Update basic settings via cloud RMW or local command queue."""
+        manual_curve_override = not from_adaptive and any(
+            overrides.get(k) is not None
+            for k in (
+                "equitherm_p20",
+                "equitherm_p10",
+                "equitherm_p0",
+                "equitherm_m10",
+                "equitherm_m20",
+            )
+        )
+        if manual_curve_override:
+            self._sync_adaptive_baseline_from_manual_edit(hp_hash, overrides)
+
         if self.uses_local_writes:
             async with self._lock_for(hp_hash):
                 cmd = LocalCommand(
@@ -1336,5 +1408,458 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             if not cmd.is_empty:
                 self._enqueue_local_command(hp_hash, cmd)
             await self._async_save_vacation_state()
+
+        self.async_update_listeners()
+
+    # --- Adaptive equitherm control ---------------------------------------
+
+    def get_adaptive_config(self) -> AdaptiveConfig:
+        """Read adaptive equitherm configuration from config entry options."""
+        return AdaptiveConfig(
+            outdoor_temp_entity=self._opt_or_data(
+                CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY, None
+            )
+            or None,
+            outdoor_humidity_entity=self._opt_or_data(
+                CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY, None
+            )
+            or None,
+            weather_entity=self._opt_or_data(CONF_ADAPTIVE_WEATHER_ENTITY, None)
+            or None,
+            room_temp_entity=self._opt_or_data(CONF_ADAPTIVE_ROOM_TEMP_ENTITY, None)
+            or None,
+            aggressiveness=str(
+                self._opt_or_data(
+                    CONF_ADAPTIVE_AGGRESSIVENESS, DEFAULT_ADAPTIVE_AGGRESSIVENESS
+                )
+            ),
+            min_water_temp=int(
+                self._opt_or_data(
+                    CONF_ADAPTIVE_MIN_WATER_TEMP, DEFAULT_ADAPTIVE_MIN_WATER_TEMP
+                )
+            ),
+            max_water_temp=int(
+                self._opt_or_data(
+                    CONF_ADAPTIVE_MAX_WATER_TEMP, DEFAULT_ADAPTIVE_MAX_WATER_TEMP
+                )
+            ),
+            max_offset=float(
+                self._opt_or_data(CONF_ADAPTIVE_MAX_OFFSET, DEFAULT_ADAPTIVE_MAX_OFFSET)
+            ),
+            update_interval_min=int(
+                self._opt_or_data(
+                    CONF_ADAPTIVE_UPDATE_INTERVAL, DEFAULT_ADAPTIVE_UPDATE_INTERVAL
+                )
+            ),
+        )
+
+    def get_adaptive_state(self, hp_hash: str) -> AdaptiveState:
+        """Return (creating if needed) the per-pump adaptive controller state."""
+        state = self._adaptive.get(hp_hash)
+        if state is None:
+            state = AdaptiveState()
+            self._adaptive[hp_hash] = state
+        return state
+
+    def get_adaptive_decision(self, hp_hash: str) -> AdaptiveDecision | None:
+        """Return the most recent adaptive evaluation breakdown for a pump."""
+        return self._adaptive_decisions.get(hp_hash)
+
+    def _adaptive_lock_for(self, hp_hash: str) -> asyncio.Lock:
+        lock = self._adaptive_locks.get(hp_hash)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._adaptive_locks[hp_hash] = lock
+        return lock
+
+    async def _async_save_adaptive_state(self) -> None:
+        """Persist adaptive state (baseline curves & learned buckets) to HA Store."""
+        await self._adaptive_store.async_save(
+            {hp_hash: state.to_dict() for hp_hash, state in self._adaptive.items()}
+        )
+
+    def _current_pump_curve(
+        self, hp_hash: str, data: TngAirData | None = None
+    ) -> dict[str, int] | None:
+        """Extract the current 5-point equitherm curve for ``hp_hash``."""
+        src = data or self.data
+        if src is None:
+            return None
+        basic = src.basic_settings.get(hp_hash)
+        snap = src.snapshots.get(hp_hash)
+        if basic and basic.equitherm_curve:
+            norm = normalize_curve(basic.equitherm_curve)
+            if norm is not None:
+                return norm
+        if snap and snap.equitherm_curve:
+            return normalize_curve(snap.equitherm_curve)
+        return None
+
+    def _sync_adaptive_baseline_from_manual_edit(
+        self, hp_hash: str, overrides: dict[str, Any]
+    ) -> None:
+        """Adopt a user's manual equitherm curve edit as the new adaptive baseline."""
+        state = self._adaptive.get(hp_hash)
+        if state is None or not state.enabled:
+            return
+        base = dict(state.baseline_curve or self._current_pump_curve(hp_hash) or {})
+        for opt_key, short in (
+            ("equitherm_p20", "P20"),
+            ("equitherm_p10", "P10"),
+            ("equitherm_p0", "P0"),
+            ("equitherm_m10", "M10"),
+            ("equitherm_m20", "M20"),
+        ):
+            val = overrides.get(opt_key)
+            if val is not None:
+                base[short] = int(round(float(val)))
+        norm = normalize_curve(base)
+        if norm is not None:
+            state.baseline_curve = norm
+            state.integral = 0.0
+            state.steady_minutes = 0.0
+            state.last_applied_offset = 0
+            state.last_write_ts = time.time()
+            self.hass.async_create_task(self._async_save_adaptive_state())
+            _LOGGER.info(
+                "Updated adaptive baseline curve for %s from manual edit: %s",
+                hp_hash,
+                norm,
+            )
+
+    def _read_ha_float(self, entity_id: str | None) -> float | None:
+        """Read a numeric state from another Home Assistant entity safely."""
+        if not entity_id:
+            return None
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unknown", "unavailable", "none", ""):
+            return None
+        try:
+            return float(st.state)
+        except (TypeError, ValueError):
+            return None
+
+    def _read_ha_weather(
+        self, entity_id: str | None
+    ) -> tuple[str | None, float | None, float | None]:
+        """Return ``(condition, humidity_pct, wind_speed_kmh)`` from a weather entity."""
+        if not entity_id:
+            return None, None, None
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unknown", "unavailable", "none", ""):
+            return None, None, None
+        condition = str(st.state).strip().lower()
+        attrs = st.attributes or {}
+
+        humidity: float | None = None
+        raw_hum = attrs.get("humidity")
+        if raw_hum is not None:
+            try:
+                humidity = float(raw_hum)
+            except (TypeError, ValueError):
+                humidity = None
+
+        wind_kmh: float | None = None
+        raw_wind = attrs.get("wind_speed")
+        if raw_wind is not None:
+            try:
+                wind_val = float(raw_wind)
+                unit = str(attrs.get("wind_speed_unit") or "km/h").lower()
+                if unit == "m/s":
+                    wind_val *= 3.6
+                elif unit == "mph":
+                    wind_val *= 1.60934
+                elif unit in ("kn", "kt", "knots"):
+                    wind_val *= 1.852
+                wind_kmh = round(wind_val, 1)
+            except (TypeError, ValueError):
+                wind_kmh = None
+
+        return condition, humidity, wind_kmh
+
+    async def _async_get_forecast_delta(
+        self, weather_entity: str | None, current_outdoor_temp: float | None
+    ) -> float | None:
+        """Return predicted outdoor temp change over the next 3-6 hours (cached 30 min)."""
+        if not weather_entity or current_outdoor_temp is None:
+            return None
+        now_mono = time.monotonic()
+        if (
+            self._forecast_cache is not None
+            and self._forecast_cache[1] == weather_entity
+            and (now_mono - self._forecast_cache[0]) < _FORECAST_CACHE_TTL_S
+        ):
+            cached_avg = self._forecast_cache[2]
+            return (
+                round(cached_avg - current_outdoor_temp, 2)
+                if cached_avg is not None
+                else None
+            )
+
+        avg_temp: float | None = None
+        try:
+            response = await self.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_entity, "type": "hourly"},
+                blocking=True,
+                return_response=True,
+            )
+            forecasts = (
+                response.get(weather_entity, {}).get("forecast", [])
+                if isinstance(response, dict)
+                else []
+            )
+            if isinstance(forecasts, list) and forecasts:
+                now_utc = dt_util.utcnow()
+                window_temps: list[float] = []
+                for item in forecasts:
+                    if not isinstance(item, dict):
+                        continue
+                    temp = item.get("temperature")
+                    if temp is None:
+                        continue
+                    dt_str = item.get("datetime")
+                    parsed = dt_util.parse_datetime(dt_str) if dt_str else None
+                    if parsed is not None:
+                        if parsed.tzinfo is None:
+                            parsed = parsed.replace(tzinfo=now_utc.tzinfo)
+                        ahead_h = (parsed - now_utc).total_seconds() / 3600.0
+                        if 2.0 <= ahead_h <= 6.5:
+                            window_temps.append(float(temp))
+                if not window_temps:
+                    # Fallback if datetimes are absent: use positional hourly entries 2..5.
+                    window_temps = [
+                        float(item["temperature"])
+                        for item in forecasts[2:6]
+                        if isinstance(item, dict) and item.get("temperature") is not None
+                    ]
+                if window_temps:
+                    avg_temp = sum(window_temps) / len(window_temps)
+        except Exception as err:  # noqa: BLE001 - optional weather service
+            _LOGGER.debug(
+                "Hourly weather forecast unavailable for %s: %s",
+                weather_entity,
+                err,
+            )
+
+        self._forecast_cache = (now_mono, weather_entity, avg_temp)
+        if avg_temp is None:
+            return None
+        return round(avg_temp - current_outdoor_temp, 2)
+
+    async def async_set_adaptive_enabled(self, hp_hash: str, enable: bool) -> None:
+        """Enable or disable adaptive equitherm control, saving/restoring baseline curve."""
+        async with self._adaptive_lock_for(hp_hash):
+            state = self.get_adaptive_state(hp_hash)
+            if enable == state.enabled:
+                return
+
+            if enable:
+                cur_curve = self._current_pump_curve(hp_hash)
+                if cur_curve is None:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="not_loaded"
+                    )
+                state.baseline_curve = dict(cur_curve)
+                state.enabled = True
+                state.last_eval_ts = time.time()
+                state.last_write_ts = None
+                state.steady_minutes = 0.0
+                await self._async_save_adaptive_state()
+                _LOGGER.info(
+                    "Enabled adaptive equitherm for %s (saved baseline=%s)",
+                    hp_hash,
+                    state.baseline_curve,
+                )
+            else:
+                baseline = dict(state.baseline_curve) if state.baseline_curve else None
+                state.enabled = False
+                state.last_applied_offset = None
+                state.last_eval_ts = None
+                state.steady_minutes = 0.0
+                await self._async_save_adaptive_state()
+                _LOGGER.info(
+                    "Disabled adaptive equitherm for %s (restoring baseline=%s)",
+                    hp_hash,
+                    baseline,
+                )
+                if baseline is not None:
+                    try:
+                        await self.async_update_basic_settings(
+                            hp_hash,
+                            from_adaptive=True,
+                            equitherm_p20=baseline["P20"],
+                            equitherm_p10=baseline["P10"],
+                            equitherm_p0=baseline["P0"],
+                            equitherm_m10=baseline["M10"],
+                            equitherm_m20=baseline["M20"],
+                        )
+                    except HomeAssistantError as err:
+                        _LOGGER.warning(
+                            "Could not immediately restore baseline curve for %s: %s",
+                            hp_hash,
+                            err,
+                        )
+
+        await self._async_evaluate_adaptive(hp_hash)
+
+    async def async_reset_adaptive_learning(
+        self, hp_hash: str | None = None
+    ) -> None:
+        """Clear learned bucket offsets and integral term for one or all pumps."""
+        targets = (
+            [hp_hash]
+            if hp_hash
+            else list(
+                self._adaptive.keys()
+                or (self.data.snapshots.keys() if self.data else [])
+            )
+        )
+        for target in targets:
+            async with self._adaptive_lock_for(target):
+                state = self.get_adaptive_state(target)
+                state.reset_learning()
+                state.last_write_ts = None
+                _LOGGER.info("Reset adaptive equitherm learning for %s", target)
+        await self._async_save_adaptive_state()
+        for target in targets:
+            await self._async_evaluate_adaptive(target)
+
+    async def _async_evaluate_adaptive(
+        self, hp_hash: str, *, data_override: TngAirData | None = None
+    ) -> None:
+        """Run one adaptive equitherm tick and write shifted curve if needed."""
+        data = data_override or self.data
+        if data is None:
+            return
+        snap = data.snapshots.get(hp_hash)
+        if snap is None:
+            return
+        tid = snap.raw.get("ThermostatId")
+        thermostat = data.thermostats.get(tid) if tid else None
+        basic = data.basic_settings.get(hp_hash)
+        telemetry = data.local_telemetry.get(hp_hash)
+        config = self.get_adaptive_config()
+
+        async with self._adaptive_lock_for(hp_hash):
+            state = self.get_adaptive_state(hp_hash)
+
+            # Determine active room temperature & target setpoint.
+            ext_room = self._read_ha_float(config.room_temp_entity)
+            room_temp = (
+                ext_room
+                if ext_room is not None
+                else (
+                    thermostat.current_temperature
+                    if thermostat is not None
+                    else snap.room_temperature
+                )
+            )
+            target_room = (
+                thermostat.active_target_temperature(dt_util.now())
+                if thermostat is not None
+                else None
+            )
+
+            # Determine outdoor temp, humidity, weather condition, wind, forecast.
+            ext_outdoor = self._read_ha_float(config.outdoor_temp_entity)
+            outdoor_temp = (
+                ext_outdoor if ext_outdoor is not None else snap.air_temperature
+            )
+            weather_cond, weather_hum, wind_kmh = self._read_ha_weather(
+                config.weather_entity
+            )
+            ext_hum = self._read_ha_float(config.outdoor_humidity_entity)
+            outdoor_humidity = ext_hum if ext_hum is not None else weather_hum
+            forecast_delta = (
+                await self._async_get_forecast_delta(
+                    config.weather_entity, outdoor_temp
+                )
+                if state.enabled
+                else None
+            )
+
+            # Determine if the pump is currently busy heating the DHW boiler.
+            heating_on = bool(basic.heating_on) if basic is not None else snap.heating_on
+            boiler_on = bool(basic.boiler_on) if basic is not None else snap.boiler_on
+            boiler_boost = bool(basic.boiler_boost) if basic is not None else False
+            boiler_setpoint = basic.boiler_temp if basic is not None else None
+            boiler_heating_now = False
+            if telemetry is not None:
+                if telemetry.compressor_freq > 0 and boiler_on:
+                    water_t = telemetry.op_temp_1
+                    boiler_t = telemetry.boiler_temperature
+                    if (
+                        not heating_on
+                        or boiler_boost
+                        or (
+                            (boiler_setpoint is None or boiler_t < boiler_setpoint)
+                            and water_t >= boiler_t + 0.5
+                        )
+                    ):
+                        boiler_heating_now = True
+            elif boiler_on and not heating_on:
+                boiler_heating_now = True
+
+            inputs = AdaptiveInputs(
+                now_ts=time.time(),
+                heating_on=heating_on,
+                vacation_active=self.get_vacation_state(hp_hash).active,
+                boiler_heating_now=boiler_heating_now,
+                room_temp=room_temp,
+                target_room_temp=target_room,
+                outdoor_temp=outdoor_temp,
+                outdoor_humidity=outdoor_humidity,
+                weather_condition=weather_cond,
+                wind_speed_kmh=wind_kmh,
+                forecast_delta_c=forecast_delta,
+                current_curve=self._current_pump_curve(hp_hash, data),
+                current_heating_mode=basic.heating_mode if basic else None,
+                current_equit_curve=basic.equit_curve if basic else None,
+            )
+            decision = evaluate_adaptive(state, config, inputs)
+            self._adaptive_decisions[hp_hash] = decision
+
+            wrote = False
+            if decision.should_write and decision.target_curve is not None:
+                try:
+                    await self.async_update_basic_settings(
+                        hp_hash,
+                        from_adaptive=True,
+                        heating_mode=HEATING_MODE_EQUITHERM,
+                        equit_curve=EQUIT_CURVE_CUSTOM,
+                        equitherm_p20=decision.target_curve["P20"],
+                        equitherm_p10=decision.target_curve["P10"],
+                        equitherm_p0=decision.target_curve["P0"],
+                        equitherm_m10=decision.target_curve["M10"],
+                        equitherm_m20=decision.target_curve["M20"],
+                    )
+                    state.last_applied_offset = decision.applied_offset
+                    state.last_write_ts = inputs.now_ts
+                    wrote = True
+                    _LOGGER.info(
+                        "Adaptive equitherm %s: offset %+d °C (total=%+.2f: P=%+.2f, I=%+.2f, RH=%+.2f, W=%+.2f, F=%+.2f, L=%+.2f [%s]) -> curve=%s",
+                        hp_hash,
+                        decision.applied_offset,
+                        decision.total_offset,
+                        decision.p_term,
+                        decision.i_term,
+                        decision.humidity_term,
+                        decision.weather_term,
+                        decision.forecast_term,
+                        decision.learned_term,
+                        decision.bucket_key or "-",
+                        decision.target_curve,
+                    )
+                except HomeAssistantError as err:
+                    _LOGGER.debug(
+                        "Adaptive equitherm write deferred for %s: %s",
+                        hp_hash,
+                        err,
+                    )
+
+            if wrote or decision.learned_updated:
+                await self._async_save_adaptive_state()
 
         self.async_update_listeners()

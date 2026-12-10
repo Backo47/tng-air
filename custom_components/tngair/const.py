@@ -14,7 +14,7 @@ MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 # Connection modes & local/hybrid server configuration.
 CONF_CONNECTION_MODE = "connection_mode"
@@ -83,11 +83,31 @@ MIN_VACATION_TEMP = 10.0
 MAX_VACATION_TEMP = 25.0
 VACATION_STORE_VERSION = 1
 
+# Adaptive equitherm control configuration & persistence.
+ADAPTIVE_STORE_VERSION = 1
+CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY = "adaptive_outdoor_temp_entity"
+CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY = "adaptive_outdoor_humidity_entity"
+CONF_ADAPTIVE_WEATHER_ENTITY = "adaptive_weather_entity"
+CONF_ADAPTIVE_ROOM_TEMP_ENTITY = "adaptive_room_temp_entity"
+CONF_ADAPTIVE_AGGRESSIVENESS = "adaptive_aggressiveness"
+CONF_ADAPTIVE_MIN_WATER_TEMP = "adaptive_min_water_temp"
+CONF_ADAPTIVE_MAX_WATER_TEMP = "adaptive_max_water_temp"
+CONF_ADAPTIVE_MAX_OFFSET = "adaptive_max_offset"
+CONF_ADAPTIVE_UPDATE_INTERVAL = "adaptive_update_interval"
+
+ADAPTIVE_AGGRESSIVENESS_OPTIONS = ("gentle", "balanced", "responsive")
+DEFAULT_ADAPTIVE_AGGRESSIVENESS = "balanced"
+DEFAULT_ADAPTIVE_MIN_WATER_TEMP = 20
+DEFAULT_ADAPTIVE_MAX_WATER_TEMP = 50
+DEFAULT_ADAPTIVE_MAX_OFFSET = 6
+DEFAULT_ADAPTIVE_UPDATE_INTERVAL = 20  # minutes
+
 # Domain services.
 SERVICE_SET_EQUITHERM_CURVE = "set_equitherm_curve"
 SERVICE_SET_THERMOSTAT_SCHEDULE = "set_thermostat_schedule"
 SERVICE_UPDATE_SETTINGS = "update_settings"
 SERVICE_SET_DIAGNOSTICS = "set_diagnostics"
+SERVICE_RESET_ADAPTIVE_LEARNING = "reset_adaptive_learning"
 
 # Bundled Lovelace card static serving.
 FRONTEND_URL_BASE = "/tngair_static"

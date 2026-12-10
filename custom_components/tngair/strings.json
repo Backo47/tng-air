@@ -66,7 +66,8 @@
     "error": {
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
-      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno)."
+      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
+      "min_ge_max": "Minimální teplota vody musí být nižší než maximální."
     },
     "abort": {
       "already_configured": "Tato konfigurace už je přidaná.",
@@ -81,6 +82,13 @@
         "local_read_cloud_write": "Lokální čtení + Cloud ovládání",
         "hybrid": "Hybridní (Local-First Proxy)",
         "local_offline": "Lokální offline (100 % bez internetu)"
+      }
+    },
+    "adaptive_aggressiveness": {
+      "options": {
+        "gentle": "Jemná (pomalé korekce)",
+        "balanced": "Vyvážená (doporučeno)",
+        "responsive": "Rychlá (svižná reakce)"
       }
     }
   },
@@ -141,6 +149,9 @@
       },
       "status_flags": {
         "name": "Stavové bity čerpadla"
+      },
+      "adaptive_water_offset": {
+        "name": "Adaptivní korekce ekvitermu"
       }
     },
     "binary_sensor": {
@@ -208,6 +219,9 @@
       },
       "vacation_boiler_off": {
         "name": "Vypnout bojler na dovolené"
+      },
+      "adaptive_equitherm": {
+        "name": "Adaptivní ekvitermní řízení"
       }
     },
     "number": {
@@ -266,9 +280,40 @@
   "options": {
     "step": {
       "init": {
+        "title": "Nastavení TnG-Air",
+        "description": "Vyberte, co chcete upravit.",
+        "menu_options": {
+          "connection": "Režim připojení a server",
+          "adaptive": "Adaptivní ekvitermní řízení"
+        }
+      },
+      "connection": {
         "title": "Režim připojení TnG-Air",
         "data": {
           "connection_mode": "Režim připojení"
+        }
+      },
+      "adaptive": {
+        "title": "Adaptivní ekvitermní řízení",
+        "description": "Automaticky posouvá vaši uloženou ekvitermní křivku podle reálného dotápění místnosti (PI), venkovní vlhkosti v zóně námrazy, počasí/předpovědi a naučených tepelných ztrát domu. Aktivuje se přepínačem Adaptivní ekvitermní řízení.",
+        "data": {
+          "adaptive_outdoor_temp_entity": "Externí čidlo venkovní teploty (volitelné)",
+          "adaptive_outdoor_humidity_entity": "Externí čidlo venkovní vlhkosti (volitelné)",
+          "adaptive_weather_entity": "Entita počasí / předpovědi (volitelné)",
+          "adaptive_room_temp_entity": "Čidlo pokojové teploty (volitelné)",
+          "adaptive_aggressiveness": "Rychlost reakce regulace",
+          "adaptive_min_water_temp": "Minimální teplota topné vody",
+          "adaptive_max_water_temp": "Maximální teplota topné vody",
+          "adaptive_max_offset": "Maximální posun křivky (±)",
+          "adaptive_update_interval": "Minimální interval zápisu do čerpadla"
+        },
+        "data_description": {
+          "adaptive_outdoor_temp_entity": "Nevyplněno = použije venkovní čidlo čerpadla.",
+          "adaptive_outdoor_humidity_entity": "Pomáhá kompenzovat ztráty námrazou a odmrazováním při −2 až +6 °C a vysoké vlhkosti.",
+          "adaptive_weather_entity": "Zohlední oblačnost, vítr, vlhkost (pokud chybí samostatné čidlo) a hodinovou předpověď na 3–6 h dopředu.",
+          "adaptive_room_temp_entity": "Nevyplněno = použije původní termostat čerpadla TnG-Air.",
+          "adaptive_max_offset": "O kolik °C smí adaptivní řízení maximálně posunout křivku nahoru nebo dolů.",
+          "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky."
         }
       },
       "cloud": {
@@ -314,7 +359,8 @@
     "error": {
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
-      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno)."
+      "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
+      "min_ge_max": "Minimální teplota vody musí být nižší než maximální."
     }
   },
   "exceptions": {
