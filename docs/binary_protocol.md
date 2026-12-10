@@ -107,7 +107,7 @@ P2W = [
 | Index (`plain`) | Typ | Význam | Poznámky / bity |
 |---|---|---|---|
 | `0` | `uint8` | Magic header | Vždy `0xAA` |
-| `3` | `uint8` | Stavový bajt čerpadla | Bit 1 (`0x02`) = požadavek bojleru (`boiler_demand`). *Pozn.: u HE1100Si zůstává bit 1 často nastavený na `1` i během ohřevu akumulace, proto samotný nestačí pro rozlišení polohy 3cestného ventilu.* |
+| `3` | `uint8` | Stavový bajt čerpadla | `0x0B` (`0000 1011`) = klid / topení do akumulace; `0x1F` (`0001 1111`) = aktivní ohřev bojleru TUV. **Bity `0x14` (`bit2 \| bit4`)** přesně a na vteřinu spolehlivě indikují přepnutí **3cestného ventilu na bojler TUV** (ověřeno na 3 cyklech ohřevu TUV na HE1100Si). |
 | `7..8` | `int16` LE | Provozní teplota 1 (`°C × 10`) | Teplota výstupní topné vody / kondenzátoru (`op_temp_1`) |
 | `9..10` | `int16` LE | Provozní teplota 2 (`°C × 10`) | Teplota zpátečky (`op_temp_2`) |
 | `11..12` | `int16` LE | Provozní teplota 3 (`°C × 10`) | Teplota výparníku / chladiva (`op_temp_3`) |

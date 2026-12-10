@@ -169,6 +169,9 @@
       },
       "compressor_running": {
         "name": "Kompresor běží"
+      },
+      "three_way_valve_boiler": {
+        "name": "3cestný ventil (bojler)"
       }
     },
     "climate": {

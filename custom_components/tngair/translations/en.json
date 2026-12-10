@@ -169,6 +169,9 @@
       },
       "compressor_running": {
         "name": "Compressor running"
+      },
+      "three_way_valve_boiler": {
+        "name": "3-way valve (boiler)"
       }
     },
     "climate": {

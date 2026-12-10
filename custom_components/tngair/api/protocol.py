@@ -42,6 +42,9 @@ BOILER_BIT_ON = 0x01
 BOILER_BIT_SENSOR = 0x02
 BOILER_BIT_BOOST = 0x04
 
+# plain[3] status/relay bits (HE1100Si: 0x0B idle/heating -> 0x1F active DHW boiler cycle).
+STATUS_BITS_BOILER_VALVE = 0x14  # bit2 (0x04) + bit4 (0x10)
+
 HANDSHAKE_IDLE = 0
 HANDSHAKE_CONFIRMED = 1
 HANDSHAKE_WRITE = 2
@@ -197,6 +200,11 @@ class LocalTelemetry:
     hour: int
     minute: int
     uptime_minutes: int
+
+    @property
+    def three_way_valve_boiler(self) -> bool:
+        """True when the 3-way valve is switched to the DHW boiler (plain[3] & 0x14 == 0x14)."""
+        return (self.status_byte & STATUS_BITS_BOILER_VALVE) == STATUS_BITS_BOILER_VALVE
 
     def to_snapshot(
         self,

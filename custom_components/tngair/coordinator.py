@@ -1783,24 +1783,10 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             # Determine if the pump is currently busy heating the DHW boiler.
             heating_on = bool(basic.heating_on) if basic is not None else snap.heating_on
             boiler_on = bool(basic.boiler_on) if basic is not None else snap.boiler_on
-            boiler_boost = bool(basic.boiler_boost) if basic is not None else False
-            boiler_setpoint = basic.boiler_temp if basic is not None else None
-            boiler_heating_now = False
             if telemetry is not None:
-                if telemetry.compressor_freq > 0 and boiler_on:
-                    water_t = telemetry.op_temp_1
-                    boiler_t = telemetry.boiler_temperature
-                    if (
-                        not heating_on
-                        or boiler_boost
-                        or (
-                            (boiler_setpoint is None or boiler_t < boiler_setpoint)
-                            and water_t >= boiler_t + 0.5
-                        )
-                    ):
-                        boiler_heating_now = True
-            elif boiler_on and not heating_on:
-                boiler_heating_now = True
+                boiler_heating_now = telemetry.three_way_valve_boiler
+            else:
+                boiler_heating_now = boiler_on and not heating_on
 
             inputs = AdaptiveInputs(
                 now_ts=time.time(),

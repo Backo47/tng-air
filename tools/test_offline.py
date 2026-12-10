@@ -326,6 +326,10 @@ def main() -> None:
     check("sat_req comp37", t2.compressor_freq, 34)
     check("sat_req equit_curve", t2.equit_curve, 6)
     check("sat_req status_byte", t2.status_byte, 0x0B)
+    check("sat_req three_way_valve_boiler False on 0x0B", t2.three_way_valve_boiler, False)
+    p2_boiler = bytearray(p2)
+    p2_boiler[3] = 0x1F
+    check("sat_req three_way_valve_boiler True on 0x1F", decode_telemetry(bytes(p2_boiler)).three_way_valve_boiler, True)
     check("sat_req header_bytes", t2.header_bytes, bytes.fromhex("d1820b090100"))
     exp_wkday = [h in (6, 7, 8, 16, 17, 18, 19, 20, 21, 22) for h in range(24)]
     exp_wkend = [6 <= h <= 22 for h in range(24)]

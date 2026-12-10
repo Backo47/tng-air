@@ -78,6 +78,9 @@ async def async_setup_entry(
                 new_entities.append(
                     TngAirCompressorRunningBinarySensor(coordinator, hp_hash)
                 )
+                new_entities.append(
+                    TngAirThreeWayValveBinarySensor(coordinator, hp_hash)
+                )
 
         if new_entities:
             async_add_entities(new_entities)
@@ -186,4 +189,42 @@ class TngAirCompressorRunningBinarySensor(TngAirEntity, BinarySensorEntity):
         return {
             "compressor_frequency": telemetry.compressor_freq,
             "boiler_demand": telemetry.boiler_demand,
+            "three_way_valve_boiler": telemetry.three_way_valve_boiler,
+        }
+
+
+class TngAirThreeWayValveBinarySensor(TngAirEntity, BinarySensorEntity):
+    """True when the 3-way valve is switched to DHW boiler (plain[3] bits 0x14)."""
+
+    _attr_translation_key = "three_way_valve_boiler"
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the 3-way valve binary sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_three_way_valve_boiler"
+
+    @property
+    def is_on(self) -> bool | None:
+        """True when the 3-way valve is routing flow to the DHW boiler."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        return telemetry.three_way_valve_boiler if telemetry else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose symbolic valve position and raw status byte."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        if telemetry is None:
+            return {}
+        return {
+            "position": "boiler" if telemetry.three_way_valve_boiler else "heating",
+            "status_byte": f"0x{telemetry.status_byte:02X}",
         }

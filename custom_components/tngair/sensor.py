@@ -347,20 +347,7 @@ class TngAirOperatingStateSensor(TngAirEntity, SensorEntity):
 
         if telemetry is not None:
             comp_running = telemetry.compressor_freq > 0
-            boiler_boost = bool(basic.boiler_boost) if basic is not None else telemetry.boiler_boost
-            boiler_setpoint = basic.boiler_temp if basic is not None else telemetry.boiler_temp
-            heating_boiler_now = (
-                comp_running
-                and boiler_enabled
-                and (
-                    not heating_enabled
-                    or boiler_boost
-                    or (
-                        (boiler_setpoint is None or telemetry.boiler_temperature < boiler_setpoint)
-                        and telemetry.op_temp_1 >= telemetry.boiler_temperature + 0.5
-                    )
-                )
-            )
+            heating_boiler_now = telemetry.three_way_valve_boiler
             tid = snap.raw.get("ThermostatId")
             thermostat = data.thermostats.get(tid) if (data and tid) else None
             target_temp = (
@@ -428,6 +415,7 @@ class TngAirStatusFlagsSensor(TngAirEntity, SensorEntity):
             "heat_byte": f"0x{telemetry.heat_byte:02X}",
             "boiler_byte": f"0x{telemetry.boiler_byte:02X}",
             "header_b1_b6": telemetry.header_bytes.hex(),
+            "three_way_valve_boiler": telemetry.three_way_valve_boiler,
         }
 
 

@@ -580,6 +580,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "boiler_on" || /_(boiler_on|ohrev_bojleru)$/.test(slug)) assign("boiler_on_bin");
         else if (tk === "mode_equitherm" || /_(mode_equitherm|ekvitermni_rezim)$/.test(slug)) assign("mode_eq_bin");
         else if (tk === "compressor_running" || icon === "mdi:fan" || /compressor_running|kompresor_bezi/.test(slug)) assign("compressor_running");
+        else if (tk === "three_way_valve_boiler" || icon === "mdi:valve" || /three_way_valve_boiler|3cestny_ventil/.test(slug)) assign("valve_boiler");
         else if (tk === "settings_pending" || dc === "running" || /settings_pending|ceka_na_potvrzeni/.test(slug)) assign("pending");
       } else if (domain === "select") {
         if (tk === "heating_mode" || icon === "mdi:heating-coil" || /heating_mode|rezim_vytapeni/.test(slug)) assign("heating_mode");
@@ -1838,16 +1839,30 @@ class TngAirHeatPumpCard extends HTMLElement {
         ? Boolean(compRunningBin.attributes.boiler_demand)
         : boilerActive;
 
-    const heatingBoilerNow = hasCompressorInfo
-      ? isCompressorRunning &&
-        boilerActive &&
-        (!heatingActive ||
-          boilerBoostOn ||
-          ((boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint) &&
-            (waterTemp !== null && boilerTemp !== null
-              ? waterTemp >= boilerTemp + 0.5
-              : boilerDemand)))
-      : boilerActive;
+    const valveBoilerBin = this._st("valve_boiler");
+    const valveBinAvail =
+      valveBoilerBin !== null &&
+      valveBoilerBin.state !== "unavailable" &&
+      valveBoilerBin.state !== "unknown";
+    const hasHardwareValve =
+      valveBinAvail ||
+      (compBinAvail && compRunningBin.attributes?.three_way_valve_boiler !== undefined);
+    const hardwareValveBoiler = valveBinAvail
+      ? valveBoilerBin.state === "on"
+      : Boolean(compRunningBin?.attributes?.three_way_valve_boiler);
+
+    const heatingBoilerNow = hasHardwareValve
+      ? hardwareValveBoiler
+      : hasCompressorInfo
+        ? isCompressorRunning &&
+          boilerActive &&
+          (!heatingActive ||
+            boilerBoostOn ||
+            ((boilerSetpoint === null || boilerTemp === null || boilerTemp < boilerSetpoint) &&
+              (waterTemp !== null && boilerTemp !== null
+                ? waterTemp >= boilerTemp + 0.5
+                : boilerDemand)))
+        : boilerActive;
 
     let statusText = t(lang, "status_idle");
     let statusClass = "status-idle";
