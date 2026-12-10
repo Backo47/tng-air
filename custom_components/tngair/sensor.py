@@ -24,6 +24,8 @@ from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
 from .const import EQUIT_CURVE_CUSTOM, EQUIT_CURVE_TO_OPTION
 from .entity import TngAirEntity
 
+_TEMP_DELTA_DEVICE_CLASS = getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None)
+
 
 @dataclass(frozen=True, kw_only=True)
 class TngAirSensorDescription(SensorEntityDescription):
@@ -123,7 +125,7 @@ LOCAL_SENSORS: tuple[TngAirLocalSensorDescription, ...] = (
         key="delta_t",
         translation_key="delta_t",
         icon="mdi:thermometer-lines",
-        device_class=getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None),
+        device_class=_TEMP_DELTA_DEVICE_CLASS,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda t: round(t.op_temp_1 - t.op_temp_2, 1),
