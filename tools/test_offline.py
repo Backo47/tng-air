@@ -49,6 +49,13 @@ adaptive = importlib.util.module_from_spec(_adaptive_spec)
 sys.modules[_adaptive_spec.name] = adaptive
 _adaptive_spec.loader.exec_module(adaptive)
 
+_energy_spec = importlib.util.spec_from_file_location(
+    "tngair_root.energy", _api_dir.parent / "energy.py"
+)
+energy = importlib.util.module_from_spec(_energy_spec)
+sys.modules[_energy_spec.name] = energy
+_energy_spec.loader.exec_module(energy)
+
 SERIES_KEYS = models.SERIES_KEYS
 SNAPSHOT_RE = models.SNAPSHOT_RE
 HeatPumpSnapshot = models.HeatPumpSnapshot
@@ -605,6 +612,158 @@ def main() -> None:
     check("adaptive learned_updated True", d_learn.learned_updated, True)
     check("adaptive bumpless sum I+L preserved", round(d_learn.i_term + d_learn.learned_term, 2), 2.0)
     check("adaptive persisted round-trip", adaptive.AdaptiveState.from_dict(ad_state.to_dict()).learned_buckets["+3_humid"].samples, 1)
+
+    print("\nPV (FVE) + HDO energy optimizer (surplus, sunny deferral + fallback, HDO VT/pre-VT):")
+    vt_w = energy.parse_time_windows("07:00-08:00, 12-13, 17:00-18:00, 20:00-21:00")
+    check("parse 4 VT windows", len(vt_w), 4)
+    check("07:30 in VT", energy.is_minute_in_windows(7 * 60 + 30, vt_w), True)
+    check("11:30 not in VT", energy.is_minute_in_windows(11 * 60 + 30, vt_w), False)
+    check("11:30 is 30 min before VT", energy.minutes_until_next_window(11 * 60 + 30, vt_w), 30)
+
+    en_cfg = energy.EnergyConfig(
+        grid_export_positive=False,
+        surplus_start_w=1500,
+        surplus_stop_w=300,
+        min_battery_soc=80,
+        solar_boiler_temp=56,
+        solar_heating_boost=2.0,
+        defer_enabled=True,
+        defer_start_hour=22,
+        defer_fallback_hour=11,
+        eco_boiler_temp=42,
+        hdo_vt_schedule="07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
+        vt_heating_offset=-2.0,
+        pre_vt_boost=1.0,
+        vt_defer_boiler=True,
+    )
+    en_state = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+
+    # 1. Evening 22:30 before sunny day -> solar_deferral, boiler -> 42 C
+    ed_def = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 10, 22, 30),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=500.0,
+            battery_soc=40.0,
+            sunny_day_expected=True,
+        ),
+    )
+    check("evening sunny deferral mode", ed_def.mode, "solar_deferral")
+    check("evening deferral boiler 42", (ed_def.target_boiler_temp, ed_def.should_write_boiler), (42, True))
+
+    # 2. Morning 11:05 fallback when sun never showed up -> restores baseline 50 C!
+    ed_fb = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=2000.0,
+            now_local=datetime(2026, 12, 11, 11, 5),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=42,
+            grid_power_w=600.0,
+            battery_soc=35.0,
+            sunny_day_expected=True,
+        ),
+    )
+    check("11:05 pre-VT boost active", ed_fb.mode, "pre_high_tariff")
+    check("11:05 fallback restores boiler 50", (ed_fb.target_boiler_temp, ed_fb.heating_offset), (50, 1.0))
+
+    # 3. High tariff 12:15 without PV surplus -> high_tariff setback (-2 C, boiler 42 C)
+    ed_vt = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=3000.0,
+            now_local=datetime(2026, 12, 11, 12, 15),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=400.0,
+            battery_soc=50.0,
+            sunny_day_expected=False,
+        ),
+    )
+    check("12:15 VT mode", ed_vt.mode, "high_tariff")
+    check("12:15 VT setback", (ed_vt.heating_offset, ed_vt.target_boiler_temp), (-2.0, 42))
+
+    # 4. PV surplus (-2200 W export, battery 88%) even during VT -> sustain 3 min -> solar_surplus overrides VT!
+    ed_pv1 = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=4000.0,
+            now_local=datetime(2026, 12, 11, 12, 20),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=-2200.0,
+            battery_soc=88.0,
+        ),
+    )
+    check("PV surplus waits for 3m sustain", ed_pv1.mode, "high_tariff")
+    ed_pv2 = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=4200.0,  # +200s >= 180s
+            now_local=datetime(2026, 12, 11, 12, 23),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=-2200.0,
+            battery_soc=88.0,
+        ),
+    )
+    check("PV surplus activates and overrides VT", ed_pv2.mode, "solar_surplus")
+    check("PV surplus boosts boiler 56 & heating +2.0", (ed_pv2.target_boiler_temp, ed_pv2.heating_offset), (56, 2.0))
+
+    # 5. Once active, small cloud / HP consumption (grid = -100 W export) keeps solar_surplus running!
+    ed_pv_hold = energy.evaluate_energy(
+        en_state,
+        en_cfg,
+        energy.EnergyInputs(
+            now_ts=4500.0,
+            now_local=datetime(2026, 12, 11, 12, 28),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=56,
+            grid_power_w=-100.0,
+            battery_soc=85.0,
+        ),
+    )
+    check("PV surplus holds during HP self-consumption", ed_pv_hold.mode, "solar_surplus")
+
+    # 6. Adaptive controller pauses self-learning during temporary energy_offset_c != 0
+    ad_state.integral = 2.0
+    ad_state.steady_minutes = 0.0
+    ad_state.last_eval_ts = 9000.0
+    d_en = adaptive.evaluate_adaptive(
+        ad_state,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=9000.0 + 3600.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            room_temp=21.5,
+            target_room_temp=21.5,
+            outdoor_temp=3.2,
+            outdoor_humidity=88.0,
+            weather_condition="sunny",
+            energy_offset_c=2.0,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive includes energy_term +2.0", d_en.energy_term, 2.0)
+    check("adaptive pauses learning during energy offset", d_en.learned_updated, False)
 
     print()
     if failures:

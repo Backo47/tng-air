@@ -121,6 +121,7 @@ async def async_setup_entry(
                 entities.append(TngAirVacationSwitch(coordinator, hp_hash))
                 entities.append(TngAirVacationBoilerOffSwitch(coordinator, hp_hash))
                 entities.append(TngAirAdaptiveSwitch(coordinator, hp_hash))
+                entities.append(TngAirEnergySwitch(coordinator, hp_hash))
         if entities:
             async_add_entities(entities)
 
@@ -282,3 +283,35 @@ class TngAirAdaptiveSwitch(TngAirEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_adaptive_enabled(self._hp_hash, False)
+
+
+class TngAirEnergySwitch(TngAirEntity, SwitchEntity):
+    """Enable/disable PV (FVE) surplus, sunny-day boiler deferral, and HDO optimization."""
+
+    _attr_translation_key = "energy_optimization"
+    _attr_icon = "mdi:solar-power-variant"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the FVE/HDO optimization switch."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_energy_optimization"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.get_energy_state(self._hp_hash).enabled
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        state = self.coordinator.get_energy_state(self._hp_hash)
+        decision = self.coordinator.get_energy_decision(self._hp_hash)
+        return {
+            "mode": decision.mode if decision else ("normal" if state.enabled else "disabled"),
+            "baseline_boiler_temp": state.baseline_boiler_temp,
+            "solar_active": state.solar_active,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_energy_enabled(self._hp_hash, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_energy_enabled(self._hp_hash, False)

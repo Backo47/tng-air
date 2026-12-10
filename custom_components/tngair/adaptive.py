@@ -235,6 +235,7 @@ class AdaptiveInputs:
     weather_condition: str | None = None
     wind_speed_kmh: float | None = None
     forecast_delta_c: float | None = None
+    energy_offset_c: float = 0.0
     current_curve: dict[str, int] | None = None
     current_heating_mode: int | None = None
     current_equit_curve: int | None = None
@@ -257,6 +258,7 @@ class AdaptiveDecision:
     weather_term: float = 0.0
     forecast_term: float = 0.0
     learned_term: float = 0.0
+    energy_term: float = 0.0
     bucket_key: str | None = None
     room_temp: float | None = None
     target_room_temp: float | None = None
@@ -419,6 +421,7 @@ def evaluate_adaptive(
         inputs.outdoor_temp, inputs.weather_condition, inputs.wind_speed_kmh
     )
     forecast_term = compute_forecast_term(inputs.forecast_delta_c)
+    energy_term = round(float(inputs.energy_offset_c), 2)
 
     # Layer 1: Room feedback PI controller with anti-windup
     p_term = 0.0
@@ -435,6 +438,7 @@ def evaluate_adaptive(
             + weather_term
             + forecast_term
             + learned_term
+            + energy_term
         )
         # Anti-windup: do not integrate further into saturation.
         can_integrate = not (
@@ -446,8 +450,13 @@ def evaluate_adaptive(
                 state.integral + ki * eff_error * dt_hours, -max_i, max_i
             )
 
-        # Layer 4: Bumpless steady-state self-learning into outdoor/regime bucket.
-        if bucket_key is not None and abs(raw_error) <= STEADY_ERROR_THRESHOLD_C:
+        # Layer 4: Bumpless steady-state self-learning into outdoor/regime bucket
+        # (paused during temporary PV/HDO offsets so tariff shifts do not bias learning).
+        if (
+            bucket_key is not None
+            and abs(energy_term) < 0.05
+            and abs(raw_error) <= STEADY_ERROR_THRESHOLD_C
+        ):
             state.steady_minutes += dt_minutes
             if state.steady_minutes >= STEADY_LEARN_MINUTES:
                 bucket = state.learned_buckets.get(bucket_key) or BucketLearning()
@@ -472,7 +481,15 @@ def evaluate_adaptive(
             state.steady_minutes = 0.0
 
     i_term = round(state.integral, 2)
-    raw_total = p_term + i_term + humidity_term + weather_term + forecast_term + learned_term
+    raw_total = (
+        p_term
+        + i_term
+        + humidity_term
+        + weather_term
+        + forecast_term
+        + learned_term
+        + energy_term
+    )
     total_offset = round(_clamp(raw_total, -max_offset, max_offset), 2)
 
     # Integer rounding with hysteresis to prevent ±1 °C oscillation around .5 boundaries.
@@ -519,6 +536,7 @@ def evaluate_adaptive(
         weather_term=weather_term,
         forecast_term=forecast_term,
         learned_term=learned_term,
+        energy_term=energy_term,
         bucket_key=bucket_key,
         room_temp=inputs.room_temp,
         target_room_temp=inputs.target_room_temp,

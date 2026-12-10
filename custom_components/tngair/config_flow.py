@@ -25,6 +25,8 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
 )
 
 from .api import TngAirAuthError, TngAirClient, TngAirError
@@ -42,6 +44,24 @@ from .const import (
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
+    CONF_ENERGY_BATTERY_SOC_ENTITY,
+    CONF_ENERGY_DEFER_ENABLED,
+    CONF_ENERGY_DEFER_FALLBACK_HOUR,
+    CONF_ENERGY_DEFER_START_HOUR,
+    CONF_ENERGY_ECO_BOILER_TEMP,
+    CONF_ENERGY_GRID_EXPORT_POSITIVE,
+    CONF_ENERGY_GRID_POWER_ENTITY,
+    CONF_ENERGY_HDO_ENTITY,
+    CONF_ENERGY_HDO_VT_SCHEDULE,
+    CONF_ENERGY_MIN_BATTERY_SOC,
+    CONF_ENERGY_PRE_VT_BOOST,
+    CONF_ENERGY_PV_POWER_ENTITY,
+    CONF_ENERGY_SOLAR_BOILER_TEMP,
+    CONF_ENERGY_SOLAR_HEATING_BOOST,
+    CONF_ENERGY_SURPLUS_START_W,
+    CONF_ENERGY_SURPLUS_STOP_W,
+    CONF_ENERGY_VT_DEFER_BOILER,
+    CONF_ENERGY_VT_HEATING_OFFSET,
     CONF_LOCAL_HOST,
     CONF_LOCAL_PORT,
     CONF_PASSWORD,
@@ -55,6 +75,20 @@ from .const import (
     DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
+    DEFAULT_ENERGY_DEFER_ENABLED,
+    DEFAULT_ENERGY_DEFER_FALLBACK_HOUR,
+    DEFAULT_ENERGY_DEFER_START_HOUR,
+    DEFAULT_ENERGY_ECO_BOILER_TEMP,
+    DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
+    DEFAULT_ENERGY_HDO_VT_SCHEDULE,
+    DEFAULT_ENERGY_MIN_BATTERY_SOC,
+    DEFAULT_ENERGY_PRE_VT_BOOST,
+    DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
+    DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
+    DEFAULT_ENERGY_SURPLUS_START_W,
+    DEFAULT_ENERGY_SURPLUS_STOP_W,
+    DEFAULT_ENERGY_VT_DEFER_BOILER,
+    DEFAULT_ENERGY_VT_HEATING_OFFSET,
     DEFAULT_LOCAL_HOST,
     DEFAULT_LOCAL_PORT,
     DEFAULT_SCAN_INTERVAL,
@@ -66,6 +100,8 @@ from .const import (
     MODE_LOCAL_OFFLINE,
     MODE_LOCAL_READ_CLOUD_WRITE,
 )
+
+from .energy import parse_time_windows
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -396,10 +432,10 @@ class TngAirOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Options menu: choose between connection settings and adaptive equitherm."""
+        """Options menu: connection, adaptive equitherm, or PV/HDO optimization."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["connection", "adaptive"],
+            menu_options=["connection", "adaptive", "energy"],
         )
 
     async def async_step_connection(
@@ -573,6 +609,302 @@ class TngAirOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(
             step_id="adaptive", data_schema=schema, errors=errors
+        )
+
+    async def async_step_energy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure PV (FVE) surplus, sunny-day deferral, and HDO tariff options."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            vt_sched = str(user_input.get(CONF_ENERGY_HDO_VT_SCHEDULE) or "").strip()
+            eco_t = int(user_input[CONF_ENERGY_ECO_BOILER_TEMP])
+            solar_t = int(user_input[CONF_ENERGY_SOLAR_BOILER_TEMP])
+            if vt_sched and not parse_time_windows(vt_sched):
+                errors[CONF_ENERGY_HDO_VT_SCHEDULE] = "invalid_time_windows"
+            elif eco_t >= solar_t:
+                errors[CONF_ENERGY_SOLAR_BOILER_TEMP] = "min_ge_max"
+            else:
+                new_options = {
+                    **self.config_entry.options,
+                    CONF_ENERGY_PV_POWER_ENTITY: user_input.get(
+                        CONF_ENERGY_PV_POWER_ENTITY
+                    )
+                    or None,
+                    CONF_ENERGY_GRID_POWER_ENTITY: user_input.get(
+                        CONF_ENERGY_GRID_POWER_ENTITY
+                    )
+                    or None,
+                    CONF_ENERGY_GRID_EXPORT_POSITIVE: bool(
+                        user_input.get(
+                            CONF_ENERGY_GRID_EXPORT_POSITIVE,
+                            DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
+                        )
+                    ),
+                    CONF_ENERGY_BATTERY_SOC_ENTITY: user_input.get(
+                        CONF_ENERGY_BATTERY_SOC_ENTITY
+                    )
+                    or None,
+                    CONF_ENERGY_SURPLUS_START_W: int(
+                        user_input[CONF_ENERGY_SURPLUS_START_W]
+                    ),
+                    CONF_ENERGY_SURPLUS_STOP_W: int(
+                        user_input[CONF_ENERGY_SURPLUS_STOP_W]
+                    ),
+                    CONF_ENERGY_MIN_BATTERY_SOC: int(
+                        user_input[CONF_ENERGY_MIN_BATTERY_SOC]
+                    ),
+                    CONF_ENERGY_SOLAR_BOILER_TEMP: solar_t,
+                    CONF_ENERGY_SOLAR_HEATING_BOOST: float(
+                        user_input[CONF_ENERGY_SOLAR_HEATING_BOOST]
+                    ),
+                    CONF_ENERGY_DEFER_ENABLED: bool(
+                        user_input.get(
+                            CONF_ENERGY_DEFER_ENABLED, DEFAULT_ENERGY_DEFER_ENABLED
+                        )
+                    ),
+                    CONF_ENERGY_DEFER_START_HOUR: int(
+                        user_input[CONF_ENERGY_DEFER_START_HOUR]
+                    ),
+                    CONF_ENERGY_DEFER_FALLBACK_HOUR: int(
+                        user_input[CONF_ENERGY_DEFER_FALLBACK_HOUR]
+                    ),
+                    CONF_ENERGY_ECO_BOILER_TEMP: eco_t,
+                    CONF_ENERGY_HDO_ENTITY: user_input.get(CONF_ENERGY_HDO_ENTITY)
+                    or None,
+                    CONF_ENERGY_HDO_VT_SCHEDULE: vt_sched,
+                    CONF_ENERGY_VT_HEATING_OFFSET: float(
+                        user_input[CONF_ENERGY_VT_HEATING_OFFSET]
+                    ),
+                    CONF_ENERGY_PRE_VT_BOOST: float(
+                        user_input[CONF_ENERGY_PRE_VT_BOOST]
+                    ),
+                    CONF_ENERGY_VT_DEFER_BOILER: bool(
+                        user_input.get(
+                            CONF_ENERGY_VT_DEFER_BOILER, DEFAULT_ENERGY_VT_DEFER_BOILER
+                        )
+                    ),
+                }
+                return self.async_create_entry(data=new_options)
+
+        def _opt_entity(key: str) -> vol.Optional:
+            cur = self._cur(key, None)
+            if cur:
+                return vol.Optional(key, description={"suggested_value": cur})
+            return vol.Optional(key)
+
+        schema = vol.Schema(
+            {
+                _opt_entity(CONF_ENERGY_GRID_POWER_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="power")
+                ),
+                vol.Required(
+                    CONF_ENERGY_GRID_EXPORT_POSITIVE,
+                    default=bool(
+                        self._cur(
+                            CONF_ENERGY_GRID_EXPORT_POSITIVE,
+                            DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
+                        )
+                    ),
+                ): bool,
+                _opt_entity(CONF_ENERGY_PV_POWER_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="power")
+                ),
+                _opt_entity(CONF_ENERGY_BATTERY_SOC_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor", device_class="battery")
+                ),
+                vol.Required(
+                    CONF_ENERGY_SURPLUS_START_W,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_SURPLUS_START_W, DEFAULT_ENERGY_SURPLUS_START_W
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=300,
+                        max=10000,
+                        step=100,
+                        unit_of_measurement="W",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_SURPLUS_STOP_W,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_SURPLUS_STOP_W, DEFAULT_ENERGY_SURPLUS_STOP_W
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=5000,
+                        step=50,
+                        unit_of_measurement="W",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_MIN_BATTERY_SOC,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_MIN_BATTERY_SOC, DEFAULT_ENERGY_MIN_BATTERY_SOC
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=10,
+                        max=100,
+                        step=5,
+                        unit_of_measurement="%",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_SOLAR_BOILER_TEMP,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_SOLAR_BOILER_TEMP,
+                            DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=48,
+                        max=60,
+                        step=1,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_SOLAR_HEATING_BOOST,
+                    default=float(
+                        self._cur(
+                            CONF_ENERGY_SOLAR_HEATING_BOOST,
+                            DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=5,
+                        step=0.5,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_DEFER_ENABLED,
+                    default=bool(
+                        self._cur(CONF_ENERGY_DEFER_ENABLED, DEFAULT_ENERGY_DEFER_ENABLED)
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_ENERGY_DEFER_START_HOUR,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_DEFER_START_HOUR, DEFAULT_ENERGY_DEFER_START_HOUR
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=18,
+                        max=23,
+                        step=1,
+                        unit_of_measurement="h",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_DEFER_FALLBACK_HOUR,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_DEFER_FALLBACK_HOUR,
+                            DEFAULT_ENERGY_DEFER_FALLBACK_HOUR,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=8,
+                        max=15,
+                        step=1,
+                        unit_of_measurement="h",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_ECO_BOILER_TEMP,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_ECO_BOILER_TEMP, DEFAULT_ENERGY_ECO_BOILER_TEMP
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=35,
+                        max=48,
+                        step=1,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                _opt_entity(CONF_ENERGY_HDO_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="binary_sensor")
+                ),
+                vol.Optional(
+                    CONF_ENERGY_HDO_VT_SCHEDULE,
+                    default=str(
+                        self._cur(
+                            CONF_ENERGY_HDO_VT_SCHEDULE, DEFAULT_ENERGY_HDO_VT_SCHEDULE
+                        )
+                        or ""
+                    ),
+                ): TextSelector(TextSelectorConfig()),
+                vol.Required(
+                    CONF_ENERGY_VT_HEATING_OFFSET,
+                    default=float(
+                        self._cur(
+                            CONF_ENERGY_VT_HEATING_OFFSET,
+                            DEFAULT_ENERGY_VT_HEATING_OFFSET,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=-5,
+                        max=0,
+                        step=0.5,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_PRE_VT_BOOST,
+                    default=float(
+                        self._cur(CONF_ENERGY_PRE_VT_BOOST, DEFAULT_ENERGY_PRE_VT_BOOST)
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=3,
+                        step=0.5,
+                        unit_of_measurement="°C",
+                        mode=NumberSelectorMode.SLIDER,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_VT_DEFER_BOILER,
+                    default=bool(
+                        self._cur(
+                            CONF_ENERGY_VT_DEFER_BOILER, DEFAULT_ENERGY_VT_DEFER_BOILER
+                        )
+                    ),
+                ): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="energy", data_schema=schema, errors=errors
         )
 
     async def async_step_local_read_cloud_write(

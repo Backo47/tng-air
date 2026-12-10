@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import TngAirConfigEntry
 from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
 from .const import EQUIT_CURVE_CUSTOM, EQUIT_CURVE_TO_OPTION
+from .energy import ENERGY_MODES
 from .entity import TngAirEntity
 
 _TEMP_DELTA_DEVICE_CLASS = getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None)
@@ -176,6 +177,7 @@ async def async_setup_entry(
                 )
                 new_entities.append(TngAirEquithermTargetSensor(coordinator, hp_hash))
                 new_entities.append(TngAirAdaptiveOffsetSensor(coordinator, hp_hash))
+                new_entities.append(TngAirEnergyStateSensor(coordinator, hp_hash))
                 new_entities.append(TngAirOperatingStateSensor(coordinator, hp_hash))
                 new_entities.append(TngAirLastDataSensor(coordinator, hp_hash))
 
@@ -476,6 +478,7 @@ class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
                     "weather_term": decision.weather_term,
                     "forecast_term": decision.forecast_term,
                     "learned_term": decision.learned_term,
+                    "energy_term": decision.energy_term,
                     "bucket_key": decision.bucket_key,
                     "room_temp": decision.room_temp,
                     "target_room_temp": decision.target_room_temp,
@@ -484,6 +487,53 @@ class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
                     "weather_condition": decision.weather_condition,
                     "wind_speed_kmh": decision.wind_speed_kmh,
                     "forecast_delta_c": decision.forecast_delta_c,
+                }
+            )
+        return attrs
+
+
+class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
+    """Current operating mode of the PV (FVE) + HDO energy optimizer."""
+
+    _attr_translation_key = "energy_optimization_state"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ENERGY_MODES
+    _attr_icon = "mdi:solar-power"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the energy optimization state sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_energy_optimization_state"
+
+    @property
+    def native_value(self) -> str:
+        """Return the active energy optimization mode."""
+        state = self.coordinator.get_energy_state(self._hp_hash)
+        if not state.enabled:
+            return "disabled"
+        decision = self.coordinator.get_energy_decision(self._hp_hash)
+        return decision.mode if decision is not None else "normal"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose live PV surplus, HDO tariff, forecast, and boiler target details."""
+        state = self.coordinator.get_energy_state(self._hp_hash)
+        decision = self.coordinator.get_energy_decision(self._hp_hash)
+        attrs: dict[str, Any] = {
+            "enabled": state.enabled,
+            "baseline_boiler_temp": state.baseline_boiler_temp,
+            "solar_active": state.solar_active,
+        }
+        if decision is not None:
+            attrs.update(
+                {
+                    "heating_offset": decision.heating_offset,
+                    "target_boiler_temp": decision.target_boiler_temp,
+                    "grid_export_w": decision.grid_export_w,
+                    "pv_power_w": decision.pv_power_w,
+                    "battery_soc": decision.battery_soc,
+                    "is_high_tariff": decision.is_high_tariff,
+                    "sunny_day_expected": decision.sunny_day_expected,
                 }
             )
         return attrs

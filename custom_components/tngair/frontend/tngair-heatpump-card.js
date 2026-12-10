@@ -101,7 +101,13 @@ const I18N = {
     adaptive_weather: "Počasí",
     adaptive_forecast: "Předpověď",
     adaptive_learned: "Naučeno",
+    adaptive_energy: "FVE/HDO",
     adaptive_buckets: "{n} pásem",
+    energy_label: "FVE/HDO",
+    energy_solar_surplus: "Solární ohřev",
+    energy_solar_deferral: "Čeká na slunce",
+    energy_high_tariff: "VT útlum",
+    energy_pre_high_tariff: "Předehřev NT",
     adaptive_paused_boiler: "Pozastaveno (ohřev bojleru)",
     adaptive_paused_vacation: "Pozastaveno (Dovolená)",
     adaptive_paused_off: "Pozastaveno (topení vypnuto)",
@@ -204,7 +210,13 @@ const I18N = {
     adaptive_weather: "Weather",
     adaptive_forecast: "Forecast",
     adaptive_learned: "Learned",
+    adaptive_energy: "PV/HDO",
     adaptive_buckets: "{n} buckets",
+    energy_label: "PV/HDO",
+    energy_solar_surplus: "Solar boost",
+    energy_solar_deferral: "Waiting for sun",
+    energy_high_tariff: "High tariff",
+    energy_pre_high_tariff: "Pre-heat NT",
     adaptive_paused_boiler: "Paused (heating boiler)",
     adaptive_paused_vacation: "Paused (Vacation)",
     adaptive_paused_off: "Paused (heating off)",
@@ -574,6 +586,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "accumulation_temperature" || /_(accumulation_temperature|teplota_akumulace)$/.test(slug)) assign("acc_temp");
         else if (tk === "compressor_frequency" || icon === "mdi:engine" || /compressor_frequency|frekvence_kompresoru/.test(slug)) assign("compressor_freq");
         else if (tk === "adaptive_water_offset" || icon === "mdi:tune-vertical" || /adaptive_water_offset|adaptivni_korekce/.test(slug)) assign("adaptive_offset");
+        else if (tk === "energy_optimization_state" || icon === "mdi:solar-power" || /energy_optimization_state|stav_optimalizace_fve/.test(slug)) assign("energy_state");
         else if (tk === "last_data" || dc === "timestamp") assign("last_data");
       } else if (domain === "binary_sensor") {
         if (tk === "heating_on" || /_(heating_on|topeni)$/.test(slug)) assign("heating_on_bin");
@@ -596,6 +609,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "vacation_mode" || (icon === "mdi:airplane" && domain === "switch")) assign("vacation_sw");
         else if (tk === "vacation_boiler_off" || icon === "mdi:water-boiler-off") assign("vacation_boiler_sw");
         else if (tk === "adaptive_equitherm" || icon === "mdi:thermostat-auto" || /adaptive_equitherm|adaptivni_ekviterm/.test(slug)) assign("adaptive_sw");
+        else if (tk === "energy_optimization" || icon === "mdi:solar-power-variant" || /energy_optimization|optimalizace_fve/.test(slug)) assign("energy_sw");
       } else if (domain === "number") {
         if (tk === "heating_water_temp" || /_(heating_water_temp|teplota_topne_vody)$/.test(slug)) assign("water_setpoint");
         else if (tk === "boiler_temp" || /_(boiler_temp|teplota_bojleru)$/.test(slug)) assign("boiler_setpoint");
@@ -1425,6 +1439,8 @@ class TngAirHeatPumpCard extends HTMLElement {
           parts.push(`${t(lang, "adaptive_forecast")} ${fmtSigned(adaptiveAttrs.forecast_term)}`);
         if (Math.abs(Number(adaptiveAttrs.learned_term || 0)) >= 0.05)
           parts.push(`${t(lang, "adaptive_learned")} ${fmtSigned(adaptiveAttrs.learned_term)}`);
+        if (Math.abs(Number(adaptiveAttrs.energy_term || 0)) >= 0.05)
+          parts.push(`${t(lang, "adaptive_energy")} ${fmtSigned(adaptiveAttrs.energy_term)}`);
         const bCount = Number(adaptiveAttrs.learned_buckets_count || 0);
         if (bCount > 0) parts.push(t(lang, "adaptive_buckets", { n: bCount }));
         detail = parts.join(" · ");
@@ -2038,6 +2054,25 @@ class TngAirHeatPumpCard extends HTMLElement {
                 : ""
             }
             ${
+              this._entities.energy_sw
+                ? (() => {
+                    const enOn = this._st("energy_sw")?.state === "on";
+                    const enMode = this._st("energy_state")?.state || "normal";
+                    const modeKey = `energy_${enMode}`;
+                    const modeLabel =
+                      enOn && I18N[lang]?.[modeKey] ? ` (${t(lang, modeKey)})` : "";
+                    const cls = !enOn
+                      ? ""
+                      : enMode === "solar_surplus"
+                        ? "chip-solar"
+                        : enMode === "high_tariff"
+                          ? "chip-warn"
+                          : "chip-eq";
+                    return `<button class="chip ${cls}" data-action="toggle-switch" data-role="energy_sw" ${pending ? "disabled" : ""}>☀ ${escapeHtml(t(lang, "energy_label"))}: ${escapeHtml(onOff(enOn))}${escapeHtml(modeLabel)}</button>`;
+                  })()
+                : ""
+            }
+            ${
               this._config.show_pool && this._entities.pool_sw
                 ? `<div class="chip-group">
                     <button class="chip ${poolSwOn ? "chip-boiler" : ""}" data-action="toggle-switch" data-role="pool_sw" ${pending ? "disabled" : ""}>${escapeHtml(t(lang, "pool_label"))}: ${escapeHtml(onOff(poolSwOn))}</button>
@@ -2289,6 +2324,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       .chip-warn { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.5); color: #f59e0b; }
       .chip-eq { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #22c55e; }
       .chip-adaptive { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.5); color: #c084fc; }
+      .chip-solar { background: rgba(250, 204, 21, 0.18); border-color: rgba(250, 204, 21, 0.55); color: #facc15; }
       .adaptive-bar {
         display: flex;
         flex-wrap: wrap;

@@ -67,7 +67,8 @@
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
       "invalid_ip": "Enter a valid literal IP address (not a hostname).",
-      "min_ge_max": "Minimum water temperature must be lower than maximum."
+      "min_ge_max": "Minimum water temperature must be lower than maximum.",
+      "invalid_time_windows": "Invalid time window format (use e.g. 07:00-08:00,12:00-13:00)."
     },
     "abort": {
       "already_configured": "This configuration is already added.",
@@ -152,6 +153,18 @@
       },
       "adaptive_water_offset": {
         "name": "Adaptive equitherm offset"
+      },
+      "energy_optimization_state": {
+        "name": "PV / HDO optimization state",
+        "state": {
+          "disabled": "Disabled",
+          "normal": "Normal (Low tariff)",
+          "solar_surplus": "Solar surplus",
+          "solar_deferral": "Waiting for sun",
+          "high_tariff": "High tariff (setback)",
+          "pre_high_tariff": "Pre-heat before VT",
+          "paused_vacation": "Paused (Vacation)"
+        }
       }
     },
     "binary_sensor": {
@@ -225,6 +238,9 @@
       },
       "adaptive_equitherm": {
         "name": "Adaptive equitherm control"
+      },
+      "energy_optimization": {
+        "name": "PV & HDO optimization"
       }
     },
     "number": {
@@ -287,7 +303,8 @@
         "description": "Choose what you want to configure.",
         "menu_options": {
           "connection": "Connection mode & server",
-          "adaptive": "Adaptive equitherm control"
+          "adaptive": "Adaptive equitherm control",
+          "energy": "PV & HDO optimization"
         }
       },
       "connection": {
@@ -317,6 +334,39 @@
           "adaptive_room_temp_entity": "Leave empty to use the TnG-Air room thermostat.",
           "adaptive_max_offset": "Maximum °C shift allowed above or below your baseline equitherm curve.",
           "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes."
+        }
+      },
+      "energy": {
+        "title": "PV & HDO optimization",
+        "description": "Uses PV solar surplus to boost DHW boiler and heating water, defers evening boiler heating before sunny days (with a morning fallback deadline), and optimizes around low/high tariff (HDO) windows. Enable via the PV & HDO optimization switch.",
+        "data": {
+          "energy_grid_power_entity": "Grid power / export sensor (optional)",
+          "energy_grid_export_positive": "Grid export is positive (+W = exporting to grid)",
+          "energy_pv_power_entity": "PV production power sensor (optional)",
+          "energy_battery_soc_entity": "PV battery SoC sensor (optional)",
+          "energy_surplus_start_w": "Surplus power threshold to start solar boost",
+          "energy_surplus_stop_w": "Import/deficit threshold to stop solar boost",
+          "energy_min_battery_soc": "Minimum battery SoC for solar boost",
+          "energy_solar_boiler_temp": "Boiler target temperature during PV surplus",
+          "energy_solar_heating_boost": "Heating water boost during PV surplus (+°C)",
+          "energy_defer_enabled": "Defer evening boiler heating before a sunny day",
+          "energy_defer_start_hour": "Evening boiler deferral start hour",
+          "energy_defer_fallback_hour": "Morning fallback hour — latest restore to normal temp",
+          "energy_eco_boiler_temp": "Eco minimum boiler temperature (deferral / VT)",
+          "energy_hdo_entity": "HDO binary sensor in HA (ON = low tariff NT, optional)",
+          "energy_hdo_vt_schedule": "High-tariff (VT) windows — e.g. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
+          "energy_vt_heating_offset": "Heating water setback during high tariff (−°C)",
+          "energy_pre_vt_boost": "Pre-heat boost 1h before high tariff (+°C)",
+          "energy_vt_defer_boiler": "Lower boiler target to eco minimum during high tariff"
+        },
+        "data_description": {
+          "energy_grid_power_entity": "Recommended (measures true export). Default sign convention is negative = exporting to grid (GoodWe/SEMS, Solax, Fronius).",
+          "energy_pv_power_entity": "Fallback input when no grid meter sensor is available (compares total PV output).",
+          "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level.",
+          "energy_defer_enabled": "Uses the weather entity from Adaptive equitherm settings. Lowers boiler target to eco minimum when tomorrow is forecasted sunny.",
+          "energy_defer_fallback_hour": "Automatically restores normal boiler temperature if PV surplus has not started by this hour.",
+          "energy_hdo_entity": "When set, takes priority over the manual VT schedule below.",
+          "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO."
         }
       },
       "cloud": {
@@ -363,7 +413,8 @@
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
       "invalid_ip": "Enter a valid literal IP address (not a hostname).",
-      "min_ge_max": "Minimum water temperature must be lower than maximum."
+      "min_ge_max": "Minimum water temperature must be lower than maximum.",
+      "invalid_time_windows": "Invalid time window format (use e.g. 07:00-08:00,12:00-13:00)."
     }
   },
   "exceptions": {

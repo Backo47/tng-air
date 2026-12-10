@@ -67,7 +67,8 @@
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
       "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
-      "min_ge_max": "Minimální teplota vody musí být nižší než maximální."
+      "min_ge_max": "Minimální teplota vody musí být nižší než maximální.",
+      "invalid_time_windows": "Neplatný formát časových oken (použijte např. 07:00-08:00,12:00-13:00)."
     },
     "abort": {
       "already_configured": "Tato konfigurace už je přidaná.",
@@ -152,6 +153,18 @@
       },
       "adaptive_water_offset": {
         "name": "Adaptivní korekce ekvitermu"
+      },
+      "energy_optimization_state": {
+        "name": "Stav optimalizace FVE / HDO",
+        "state": {
+          "disabled": "Vypnuto",
+          "normal": "Normální (NT)",
+          "solar_surplus": "Solární přebytek",
+          "solar_deferral": "Čeká na slunce",
+          "high_tariff": "Vysoký tarif (útlum)",
+          "pre_high_tariff": "Předehřev před VT",
+          "paused_vacation": "Pozastaveno (Dovolená)"
+        }
       }
     },
     "binary_sensor": {
@@ -225,6 +238,9 @@
       },
       "adaptive_equitherm": {
         "name": "Adaptivní ekvitermní řízení"
+      },
+      "energy_optimization": {
+        "name": "Optimalizace FVE a HDO"
       }
     },
     "number": {
@@ -287,7 +303,8 @@
         "description": "Vyberte, co chcete upravit.",
         "menu_options": {
           "connection": "Režim připojení a server",
-          "adaptive": "Adaptivní ekvitermní řízení"
+          "adaptive": "Adaptivní ekvitermní řízení",
+          "energy": "Optimalizace FVE a HDO"
         }
       },
       "connection": {
@@ -317,6 +334,39 @@
           "adaptive_room_temp_entity": "Nevyplněno = použije původní termostat čerpadla TnG-Air.",
           "adaptive_max_offset": "O kolik °C smí adaptivní řízení maximálně posunout křivku nahoru nebo dolů.",
           "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky."
+        }
+      },
+      "energy": {
+        "title": "Optimalizace FVE a HDO",
+        "description": "Využívá přebytky z FVE k nahřívání bojleru a akumulace, umí večer odložit ohřev bojleru před slunečným dnem (s dopolední pojistkou) a respektuje nízký/vysoký tarif (HDO). Aktivuje se přepínačem Optimalizace FVE a HDO.",
+        "data": {
+          "energy_grid_power_entity": "Senzor výkonu sítě / přetoku (volitelné)",
+          "energy_grid_export_positive": "Přetok do sítě je kladná hodnota (+W = dodávka do sítě)",
+          "energy_pv_power_entity": "Senzor výroby FVE (volitelné)",
+          "energy_battery_soc_entity": "Stav nabití baterie FVE SoC (volitelné)",
+          "energy_surplus_start_w": "Prahový přebytek pro start solárního ohřevu",
+          "energy_surplus_stop_w": "Hystereze pro ukončení solárního ohřevu",
+          "energy_min_battery_soc": "Minimální nabití baterie pro solární ohřev",
+          "energy_solar_boiler_temp": "Cílová teplota bojleru při přebytcích FVE",
+          "energy_solar_heating_boost": "Navýšení topné vody při přebytcích FVE (+°C)",
+          "energy_defer_enabled": "Večerní odklad ohřevu bojleru před slunečným dnem",
+          "energy_defer_start_hour": "Začátek večerního odkladu bojleru (hodina)",
+          "energy_defer_fallback_hour": "Dopolední pojistka — nejpozdější návrat na běžnou teplotu",
+          "energy_eco_boiler_temp": "Úsporné minimum bojleru (odklad / VT)",
+          "energy_hdo_entity": "Binary senzor HDO v HA (ZAP = nízký tarif NT, volitelné)",
+          "energy_hdo_vt_schedule": "Hodiny vysokého tarifu (VT) — např. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
+          "energy_vt_heating_offset": "Útlum topné vody ve vysokém tarifu (−°C)",
+          "energy_pre_vt_boost": "Předehřev hodinu před vysokým tarifem (+°C)",
+          "energy_vt_defer_boiler": "Snížit cíl bojleru na úsporné minimum během VT"
+        },
+        "data_description": {
+          "energy_grid_power_entity": "Doporučeno (nejpřesněji pozná reálný přetok). Výchozí znaménko je záporné = přetok do sítě (GoodWe/SEMS, Solax, Fronius).",
+          "energy_pv_power_entity": "Záložní vstup, pokud nemáte senzor sítě (pak se porovnává celkový výkon FVE).",
+          "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici.",
+          "energy_defer_enabled": "Využívá entitu počasí z nastavení Adaptivního ekvitermu. Pokud má být další den slunečno, večer sníží cíl bojleru na úsporné minimum.",
+          "energy_defer_fallback_hour": "Pokud do této hodiny nezačne FVE dodávat přebytky, bojler se automaticky vrátí na běžnou teplotu.",
+          "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT níže.",
+          "energy_hdo_vt_schedule": "Čárkou oddělené intervaly vysokého tarifu (např. 7-8,12-13,17-18,20-21). Ponechte prázdné pro vypnutí HDO."
         }
       },
       "cloud": {
@@ -363,7 +413,8 @@
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
       "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
-      "min_ge_max": "Minimální teplota vody musí být nižší než maximální."
+      "min_ge_max": "Minimální teplota vody musí být nižší než maximální.",
+      "invalid_time_windows": "Neplatný formát časových oken (použijte např. 07:00-08:00,12:00-13:00)."
     }
   },
   "exceptions": {

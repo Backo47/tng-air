@@ -27,6 +27,14 @@ from .adaptive import (
     evaluate_adaptive,
     normalize_curve,
 )
+from .energy import (
+    SUNNY_FORECAST_CONDITIONS,
+    EnergyConfig,
+    EnergyDecision,
+    EnergyInputs,
+    EnergyState,
+    evaluate_energy,
+)
 from .api import (
     BasicSettings,
     HeatPumpSnapshot,
@@ -57,6 +65,24 @@ from .const import (
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
+    CONF_ENERGY_BATTERY_SOC_ENTITY,
+    CONF_ENERGY_DEFER_ENABLED,
+    CONF_ENERGY_DEFER_FALLBACK_HOUR,
+    CONF_ENERGY_DEFER_START_HOUR,
+    CONF_ENERGY_ECO_BOILER_TEMP,
+    CONF_ENERGY_GRID_EXPORT_POSITIVE,
+    CONF_ENERGY_GRID_POWER_ENTITY,
+    CONF_ENERGY_HDO_ENTITY,
+    CONF_ENERGY_HDO_VT_SCHEDULE,
+    CONF_ENERGY_MIN_BATTERY_SOC,
+    CONF_ENERGY_PRE_VT_BOOST,
+    CONF_ENERGY_PV_POWER_ENTITY,
+    CONF_ENERGY_SOLAR_BOILER_TEMP,
+    CONF_ENERGY_SOLAR_HEATING_BOOST,
+    CONF_ENERGY_SURPLUS_START_W,
+    CONF_ENERGY_SURPLUS_STOP_W,
+    CONF_ENERGY_VT_DEFER_BOILER,
+    CONF_ENERGY_VT_HEATING_OFFSET,
     CONF_LOCAL_HOST,
     CONF_LOCAL_PORT,
     CONF_PASSWORD,
@@ -69,12 +95,27 @@ from .const import (
     DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
+    DEFAULT_ENERGY_DEFER_ENABLED,
+    DEFAULT_ENERGY_DEFER_FALLBACK_HOUR,
+    DEFAULT_ENERGY_DEFER_START_HOUR,
+    DEFAULT_ENERGY_ECO_BOILER_TEMP,
+    DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
+    DEFAULT_ENERGY_HDO_VT_SCHEDULE,
+    DEFAULT_ENERGY_MIN_BATTERY_SOC,
+    DEFAULT_ENERGY_PRE_VT_BOOST,
+    DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
+    DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
+    DEFAULT_ENERGY_SURPLUS_START_W,
+    DEFAULT_ENERGY_SURPLUS_STOP_W,
+    DEFAULT_ENERGY_VT_DEFER_BOILER,
+    DEFAULT_ENERGY_VT_HEATING_OFFSET,
     DEFAULT_LOCAL_HOST,
     DEFAULT_LOCAL_PORT,
     DEFAULT_POOL_TEMP,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_VACATION_TEMP,
     DOMAIN,
+    ENERGY_STORE_VERSION,
     EQUIT_CURVE_CUSTOM,
     HEATING_MODE_EQUITHERM,
     LOCAL_PENDING_MAX_CYCLES,
@@ -94,6 +135,7 @@ _LOCAL_SAVE_INTERVAL_S = 600.0  # Throttle periodic plaintext cache writes to di
 _CLOUD_WRITE_PENDING_TTL_S = 180.0
 _PUMP_POLL_INTERVAL_S = 60.0
 _FORECAST_CACHE_TTL_S = 1800.0  # Refresh hourly weather forecast every 30 min.
+_SUNNY_CACHE_TTL_S = 3600.0  # Refresh daily sunny forecast every 60 min.
 
 
 @dataclass
@@ -221,6 +263,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._adaptive_locks: dict[str, asyncio.Lock] = {}
         self._forecast_cache: tuple[float, str, float | None] | None = None
 
+        self._energy_store: Store[dict[str, dict[str, Any]]] = Store(
+            hass, ENERGY_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.energy"
+        )
+        self._energy: dict[str, EnergyState] = {}
+        self._energy_decisions: dict[str, EnergyDecision] = {}
+        self._energy_locks: dict[str, asyncio.Lock] = {}
+        self._sunny_cache: tuple[float, str, str, bool | None] | None = None
+
         self._local_store: Store[dict[str, Any]] = Store(
             hass, LOCAL_STATE_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.local"
         )
@@ -278,6 +328,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             self._adaptive = {
                 hp_hash: AdaptiveState.from_dict(item)
                 for hp_hash, item in raw_adaptive.items()
+                if isinstance(item, dict)
+            }
+
+        raw_energy = await self._energy_store.async_load()
+        if isinstance(raw_energy, dict):
+            self._energy = {
+                hp_hash: EnergyState.from_dict(item)
+                for hp_hash, item in raw_energy.items()
                 if isinstance(item, dict)
             }
 
@@ -423,6 +481,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             await self._async_save_local_state(force=True)
         if self._adaptive:
             await self._async_save_adaptive_state()
+        if self._energy:
+            await self._async_save_energy_state()
 
     # --- Local frame handling ---------------------------------------------
 
@@ -663,8 +723,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             )
         )
 
-        if self.get_adaptive_state(hp_hash).enabled:
-            self.hass.async_create_task(self._async_evaluate_adaptive(hp_hash))
+        if (
+            self.get_adaptive_state(hp_hash).enabled
+            or self.get_energy_state(hp_hash).enabled
+        ):
+            self.hass.async_create_task(self._async_evaluate_controllers(hp_hash))
 
         return encode_frame(rsp_plain, key_salt=key_salt), should_forward
 
@@ -844,9 +907,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         )
         if self.connection_mode == MODE_CLOUD:
             for hp_hash in snapshots:
-                if self.get_adaptive_state(hp_hash).enabled:
+                if (
+                    self.get_adaptive_state(hp_hash).enabled
+                    or self.get_energy_state(hp_hash).enabled
+                ):
                     self.hass.async_create_task(
-                        self._async_evaluate_adaptive(hp_hash, data_override=data)
+                        self._async_evaluate_controllers(hp_hash, data_override=data)
                     )
         return data
 
@@ -1036,6 +1102,10 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         )
         if manual_curve_override:
             self._sync_adaptive_baseline_from_manual_edit(hp_hash, overrides)
+        if not from_adaptive and overrides.get("boiler_temp") is not None:
+            self._sync_energy_baseline_from_manual_edit(
+                hp_hash, int(round(float(overrides["boiler_temp"])))
+            )
 
         if self.uses_local_writes:
             async with self._lock_for(hp_hash):
@@ -1788,6 +1858,13 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             else:
                 boiler_heating_now = boiler_on and not heating_on
 
+            energy_dec = self._energy_decisions.get(hp_hash)
+            energy_offset = (
+                energy_dec.heating_offset
+                if energy_dec is not None and self.get_energy_state(hp_hash).enabled
+                else 0.0
+            )
+
             inputs = AdaptiveInputs(
                 now_ts=time.time(),
                 heating_on=heating_on,
@@ -1800,6 +1877,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 weather_condition=weather_cond,
                 wind_speed_kmh=wind_kmh,
                 forecast_delta_c=forecast_delta,
+                energy_offset_c=energy_offset,
                 current_curve=self._current_pump_curve(hp_hash, data),
                 current_heating_mode=basic.heating_mode if basic else None,
                 current_equit_curve=basic.equit_curve if basic else None,
@@ -1825,7 +1903,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     state.last_write_ts = inputs.now_ts
                     wrote = True
                     _LOGGER.info(
-                        "Adaptive equitherm %s: offset %+d °C (total=%+.2f: P=%+.2f, I=%+.2f, RH=%+.2f, W=%+.2f, F=%+.2f, L=%+.2f [%s]) -> curve=%s",
+                        "Adaptive equitherm %s: offset %+d °C (total=%+.2f: P=%+.2f, I=%+.2f, RH=%+.2f, W=%+.2f, F=%+.2f, L=%+.2f, E=%+.2f [%s]) -> curve=%s",
                         hp_hash,
                         decision.applied_offset,
                         decision.total_offset,
@@ -1835,6 +1913,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                         decision.weather_term,
                         decision.forecast_term,
                         decision.learned_term,
+                        decision.energy_term,
                         decision.bucket_key or "-",
                         decision.target_curve,
                     )
@@ -1847,5 +1926,404 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
             if wrote or decision.learned_updated:
                 await self._async_save_adaptive_state()
+
+        self.async_update_listeners()
+
+    # --- PV (FVE) + HDO energy optimization -------------------------------
+
+    def get_energy_config(self) -> EnergyConfig:
+        """Read FVE + HDO optimization configuration from entry options."""
+        return EnergyConfig(
+            pv_power_entity=self._opt_or_data(CONF_ENERGY_PV_POWER_ENTITY, None)
+            or None,
+            grid_power_entity=self._opt_or_data(CONF_ENERGY_GRID_POWER_ENTITY, None)
+            or None,
+            grid_export_positive=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_GRID_EXPORT_POSITIVE,
+                    DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
+                )
+            ),
+            battery_soc_entity=self._opt_or_data(CONF_ENERGY_BATTERY_SOC_ENTITY, None)
+            or None,
+            weather_entity=self._opt_or_data(CONF_ADAPTIVE_WEATHER_ENTITY, None)
+            or None,
+            surplus_start_w=int(
+                self._opt_or_data(
+                    CONF_ENERGY_SURPLUS_START_W, DEFAULT_ENERGY_SURPLUS_START_W
+                )
+            ),
+            surplus_stop_w=int(
+                self._opt_or_data(
+                    CONF_ENERGY_SURPLUS_STOP_W, DEFAULT_ENERGY_SURPLUS_STOP_W
+                )
+            ),
+            min_battery_soc=int(
+                self._opt_or_data(
+                    CONF_ENERGY_MIN_BATTERY_SOC, DEFAULT_ENERGY_MIN_BATTERY_SOC
+                )
+            ),
+            solar_boiler_temp=int(
+                self._opt_or_data(
+                    CONF_ENERGY_SOLAR_BOILER_TEMP, DEFAULT_ENERGY_SOLAR_BOILER_TEMP
+                )
+            ),
+            solar_heating_boost=float(
+                self._opt_or_data(
+                    CONF_ENERGY_SOLAR_HEATING_BOOST, DEFAULT_ENERGY_SOLAR_HEATING_BOOST
+                )
+            ),
+            defer_enabled=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_DEFER_ENABLED, DEFAULT_ENERGY_DEFER_ENABLED
+                )
+            ),
+            defer_start_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_DEFER_START_HOUR, DEFAULT_ENERGY_DEFER_START_HOUR
+                )
+            ),
+            defer_fallback_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_DEFER_FALLBACK_HOUR, DEFAULT_ENERGY_DEFER_FALLBACK_HOUR
+                )
+            ),
+            eco_boiler_temp=int(
+                self._opt_or_data(
+                    CONF_ENERGY_ECO_BOILER_TEMP, DEFAULT_ENERGY_ECO_BOILER_TEMP
+                )
+            ),
+            hdo_entity=self._opt_or_data(CONF_ENERGY_HDO_ENTITY, None) or None,
+            hdo_vt_schedule=str(
+                self._opt_or_data(
+                    CONF_ENERGY_HDO_VT_SCHEDULE, DEFAULT_ENERGY_HDO_VT_SCHEDULE
+                )
+                or ""
+            ),
+            vt_heating_offset=float(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_HEATING_OFFSET, DEFAULT_ENERGY_VT_HEATING_OFFSET
+                )
+            ),
+            pre_vt_boost=float(
+                self._opt_or_data(CONF_ENERGY_PRE_VT_BOOST, DEFAULT_ENERGY_PRE_VT_BOOST)
+            ),
+            vt_defer_boiler=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_DEFER_BOILER, DEFAULT_ENERGY_VT_DEFER_BOILER
+                )
+            ),
+        )
+
+    def get_energy_state(self, hp_hash: str) -> EnergyState:
+        """Return (creating if needed) the per-pump FVE/HDO optimizer state."""
+        state = self._energy.get(hp_hash)
+        if state is None:
+            state = EnergyState()
+            self._energy[hp_hash] = state
+        return state
+
+    def get_energy_decision(self, hp_hash: str) -> EnergyDecision | None:
+        """Return the most recent FVE/HDO optimization decision for a pump."""
+        return self._energy_decisions.get(hp_hash)
+
+    def _energy_lock_for(self, hp_hash: str) -> asyncio.Lock:
+        lock = self._energy_locks.get(hp_hash)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._energy_locks[hp_hash] = lock
+        return lock
+
+    async def _async_save_energy_state(self) -> None:
+        """Persist FVE/HDO optimizer state to HA Store."""
+        await self._energy_store.async_save(
+            {hp_hash: state.to_dict() for hp_hash, state in self._energy.items()}
+        )
+
+    def _sync_energy_baseline_from_manual_edit(
+        self, hp_hash: str, boiler_temp: int
+    ) -> None:
+        """Adopt a manual boiler temperature change as the new energy baseline."""
+        state = self._energy.get(hp_hash)
+        if state is None or not state.enabled:
+            return
+        state.baseline_boiler_temp = int(boiler_temp)
+        state.last_boiler_write_ts = time.time()
+        self.hass.async_create_task(self._async_save_energy_state())
+        _LOGGER.info(
+            "Updated FVE/HDO baseline boiler temp for %s from manual edit: %s °C",
+            hp_hash,
+            boiler_temp,
+        )
+
+    def _read_ha_power_w(self, entity_id: str | None) -> float | None:
+        """Read a HA power sensor and normalize kW/MW to Watts."""
+        if not entity_id:
+            return None
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unknown", "unavailable", "none", ""):
+            return None
+        try:
+            val = float(st.state)
+        except (TypeError, ValueError):
+            return None
+        unit = str((st.attributes or {}).get("unit_of_measurement") or "W").strip().lower()
+        if unit == "kw":
+            return val * 1000.0
+        if unit == "mw":
+            return val * 1_000_000.0
+        return val
+
+    def _read_ha_bool(self, entity_id: str | None) -> bool | None:
+        """Read a HA binary_sensor state as bool (None if unavailable)."""
+        if not entity_id:
+            return None
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unknown", "unavailable", "none", ""):
+            return None
+        return st.state.lower() in ("on", "true", "1")
+
+    async def _async_is_sunny_day_expected(
+        self, weather_entity: str | None, now_local: datetime, defer_start_hour: int
+    ) -> bool | None:
+        """Return True if daily/hourly weather forecast predicts sun for the target day."""
+        if not weather_entity:
+            return None
+        target_date = (
+            (now_local + timedelta(days=1)).date()
+            if now_local.hour >= defer_start_hour
+            else now_local.date()
+        )
+        target_iso = target_date.isoformat()
+        now_mono = time.monotonic()
+        if (
+            self._sunny_cache is not None
+            and self._sunny_cache[1] == weather_entity
+            and self._sunny_cache[2] == target_iso
+            and (now_mono - self._sunny_cache[0]) < _SUNNY_CACHE_TTL_S
+        ):
+            return self._sunny_cache[3]
+
+        sunny: bool | None = None
+        # 1. Try daily forecast first.
+        try:
+            response = await self.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_entity, "type": "daily"},
+                blocking=True,
+                return_response=True,
+            )
+            forecasts = (
+                response.get(weather_entity, {}).get("forecast", [])
+                if isinstance(response, dict)
+                else []
+            )
+            if isinstance(forecasts, list) and forecasts:
+                matched_cond: str | None = None
+                for item in forecasts:
+                    if not isinstance(item, dict):
+                        continue
+                    dt_str = item.get("datetime")
+                    parsed = dt_util.parse_datetime(dt_str) if dt_str else None
+                    if parsed is not None:
+                        local_d = dt_util.as_local(parsed).date()
+                        if local_d == target_date:
+                            matched_cond = str(item.get("condition") or "").strip().lower()
+                            break
+                if matched_cond is None:
+                    idx = 1 if now_local.hour >= defer_start_hour else 0
+                    if idx < len(forecasts) and isinstance(forecasts[idx], dict):
+                        matched_cond = (
+                            str(forecasts[idx].get("condition") or "").strip().lower()
+                        )
+                if matched_cond:
+                    sunny = matched_cond in SUNNY_FORECAST_CONDITIONS
+        except Exception as err:  # noqa: BLE001 - optional weather service
+            _LOGGER.debug(
+                "Daily weather forecast unavailable for %s: %s", weather_entity, err
+            )
+
+        # 2. Fallback to hourly forecast daytime ratio if daily was unavailable.
+        if sunny is None:
+            try:
+                response = await self.hass.services.async_call(
+                    "weather",
+                    "get_forecasts",
+                    {"entity_id": weather_entity, "type": "hourly"},
+                    blocking=True,
+                    return_response=True,
+                )
+                forecasts = (
+                    response.get(weather_entity, {}).get("forecast", [])
+                    if isinstance(response, dict)
+                    else []
+                )
+                if isinstance(forecasts, list) and forecasts:
+                    day_conds: list[str] = []
+                    for item in forecasts:
+                        if not isinstance(item, dict):
+                            continue
+                        dt_str = item.get("datetime")
+                        parsed = dt_util.parse_datetime(dt_str) if dt_str else None
+                        if parsed is None:
+                            continue
+                        loc = dt_util.as_local(parsed)
+                        if loc.date() == target_date and 8 <= loc.hour <= 16:
+                            cond = str(item.get("condition") or "").strip().lower()
+                            if cond:
+                                day_conds.append(cond)
+                    if day_conds:
+                        sunny_hrs = sum(
+                            1 for c in day_conds if c in SUNNY_FORECAST_CONDITIONS
+                        )
+                        sunny = (sunny_hrs / len(day_conds)) >= 0.4
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug(
+                    "Hourly sunny fallback unavailable for %s: %s",
+                    weather_entity,
+                    err,
+                )
+
+        self._sunny_cache = (now_mono, weather_entity, target_iso, sunny)
+        return sunny
+
+    async def async_set_energy_enabled(self, hp_hash: str, enable: bool) -> None:
+        """Enable/disable FVE + HDO optimization, saving/restoring boiler setpoint."""
+        async with self._energy_lock_for(hp_hash):
+            state = self.get_energy_state(hp_hash)
+            if enable == state.enabled:
+                return
+            basic = self.data.basic_settings.get(hp_hash) if self.data else None
+            if enable:
+                if basic is not None and basic.boiler_temp is not None:
+                    state.baseline_boiler_temp = int(round(basic.boiler_temp))
+                state.enabled = True
+                state.last_boiler_write_ts = None
+                await self._async_save_energy_state()
+                _LOGGER.info(
+                    "Enabled FVE/HDO optimization for %s (baseline boiler=%s °C)",
+                    hp_hash,
+                    state.baseline_boiler_temp,
+                )
+            else:
+                baseline_boiler = state.baseline_boiler_temp
+                state.enabled = False
+                state.solar_active = False
+                state.surplus_since_ts = None
+                state.deficit_since_ts = None
+                await self._async_save_energy_state()
+                _LOGGER.info(
+                    "Disabled FVE/HDO optimization for %s (restoring boiler=%s °C)",
+                    hp_hash,
+                    baseline_boiler,
+                )
+                if (
+                    baseline_boiler is not None
+                    and basic is not None
+                    and basic.boiler_temp is not None
+                    and int(round(basic.boiler_temp)) != baseline_boiler
+                ):
+                    try:
+                        await self.async_update_basic_settings(
+                            hp_hash,
+                            from_adaptive=True,
+                            boiler_temp=baseline_boiler,
+                        )
+                    except HomeAssistantError as err:
+                        _LOGGER.warning(
+                            "Could not restore baseline boiler temp for %s: %s",
+                            hp_hash,
+                            err,
+                        )
+
+        await self._async_evaluate_controllers(hp_hash)
+
+    async def _async_evaluate_controllers(
+        self, hp_hash: str, *, data_override: TngAirData | None = None
+    ) -> None:
+        """Evaluate FVE/HDO optimizer first, then Adaptive Equitherm with its offset."""
+        await self._async_evaluate_energy(hp_hash, data_override=data_override)
+        if self.get_adaptive_state(hp_hash).enabled:
+            await self._async_evaluate_adaptive(hp_hash, data_override=data_override)
+
+    async def _async_evaluate_energy(
+        self, hp_hash: str, *, data_override: TngAirData | None = None
+    ) -> None:
+        """Run one FVE + HDO optimization tick and adjust boiler setpoint if needed."""
+        data = data_override or self.data
+        if data is None:
+            return
+        snap = data.snapshots.get(hp_hash)
+        if snap is None:
+            return
+        basic = data.basic_settings.get(hp_hash)
+        config = self.get_energy_config()
+        now_local = dt_util.now()
+
+        async with self._energy_lock_for(hp_hash):
+            state = self.get_energy_state(hp_hash)
+            pv_w = self._read_ha_power_w(config.pv_power_entity)
+            grid_w = self._read_ha_power_w(config.grid_power_entity)
+            bat_soc = self._read_ha_float(config.battery_soc_entity)
+            hdo_nt = self._read_ha_bool(config.hdo_entity)
+            sunny_expected = (
+                await self._async_is_sunny_day_expected(
+                    config.weather_entity, now_local, config.defer_start_hour
+                )
+                if state.enabled and config.defer_enabled
+                else None
+            )
+
+            boiler_on = bool(basic.boiler_on) if basic is not None else snap.boiler_on
+            cur_boiler_set = (
+                int(round(basic.boiler_temp))
+                if basic is not None and basic.boiler_temp is not None
+                else None
+            )
+            prev_solar = state.solar_active
+            inputs = EnergyInputs(
+                now_ts=time.time(),
+                now_local=now_local,
+                vacation_active=self.get_vacation_state(hp_hash).active,
+                boiler_on=boiler_on,
+                current_boiler_temp=cur_boiler_set,
+                pv_power_w=pv_w,
+                grid_power_w=grid_w,
+                battery_soc=bat_soc,
+                hdo_low_tariff=hdo_nt,
+                sunny_day_expected=sunny_expected,
+            )
+            decision = evaluate_energy(state, config, inputs)
+            self._energy_decisions[hp_hash] = decision
+
+            wrote = False
+            if decision.should_write_boiler and decision.target_boiler_temp is not None:
+                try:
+                    await self.async_update_basic_settings(
+                        hp_hash,
+                        from_adaptive=True,
+                        boiler_temp=decision.target_boiler_temp,
+                    )
+                    state.last_boiler_write_ts = inputs.now_ts
+                    wrote = True
+                    _LOGGER.info(
+                        "FVE/HDO %s (%s): boiler_temp -> %s °C (heating_offset=%+.1f °C, export=%s W, bat=%s%%, VT=%s, sunny=%s)",
+                        hp_hash,
+                        decision.mode,
+                        decision.target_boiler_temp,
+                        decision.heating_offset,
+                        decision.grid_export_w,
+                        decision.battery_soc,
+                        decision.is_high_tariff,
+                        decision.sunny_day_expected,
+                    )
+                except HomeAssistantError as err:
+                    _LOGGER.debug(
+                        "FVE/HDO boiler write deferred for %s: %s", hp_hash, err
+                    )
+
+            if wrote or state.solar_active != prev_solar:
+                await self._async_save_energy_state()
 
         self.async_update_listeners()

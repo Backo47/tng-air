@@ -17,6 +17,7 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
 | **Ekvitermní režim a uživatelská křivka** | ✅ |
 | **Adaptivní ekvitermní řízení (PI + vlhkost + počasí + samoučení)** | ✅ |
+| **Optimalizace FVE + HDO (solární přebytky, odklad bojleru, NT/VT)** | ✅ |
 | **Režim Dovolená + vlastní Lovelace karta** | ✅ |
 | **Lokální čtení + Cloud ovládání (`local_read_cloud_write`)** | ✅ |
 | **Lokální ovládání (`hybrid`, `local_offline`)** | ✅ |
@@ -24,10 +25,10 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 ## Entity (na každé čerpadlo)
 
 **Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C, respektuje denní/noční rozvrh), zapnutí/vypnutí topení (`HEAT` / `OFF`) a předvolby (`Standard`, `Dovolená`, `Boost`, `Rozvrh`).
-**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, **adaptivní korekce ekvitermu** (s detailním rozpadem složek `PI`, vlhkost, počasí, předpověď, naučeno), **provozní stav** (`Vypnuto` / `Pohotovost` / `Topí` / `Ohřívá bojler` / `Topí + Bojler` / `Dovolená`), čas posledních dat (diagnostika) — a v lokálních režimech (`local_read_cloud_write`, `hybrid`, `local_offline`) navíc 4 provozní teploty (`op_temp_1..4`), **teplotní spád ΔT** (`výstup − zpátečka`), **frekvence kompresoru**, **doba běhu čerpadla (uptime)** a diagnostický senzor **stavových bitů čerpadla** (`plain[3]` v hexu + jednotlivé bity `bit0..bit7`).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, **adaptivní korekce ekvitermu** (s detailním rozpadem složek `PI`, vlhkost, počasí, předpověď, naučeno, FVE/HDO), **stav optimalizace FVE / HDO**, **provozní stav** (`Vypnuto` / `Pohotovost` / `Topí` / `Ohřívá bojler` / `Topí + Bojler` / `Dovolená`), čas posledních dat (diagnostika) — a v lokálních režimech (`local_read_cloud_write`, `hybrid`, `local_offline`) navíc 4 provozní teploty (`op_temp_1..4`), **teplotní spád ΔT** (`výstup − zpátečka`), **frekvence kompresoru (Hz)**, **doba běhu čerpadla (uptime)** a diagnostický senzor **stavových bitů čerpadla** (`plain[3]` v hexu + jednotlivé bity `bit0..bit7`).
 **Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika) a v lokálních režimech **Kompresor běží** a **3cestný ventil (bojler)** (přesný hardwarový stav z `plain[3]`).
 **Select:** režim vytápění (`Konstantní teplota` / `Ekviterm`), ekvitermní křivka (`Křivka 1`–`5` / `Vlastní` — podporováno lokálně i přes cloud).
-**Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, boost bazénu, ochrana akumulace, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené, **adaptivní ekvitermní řízení**.
+**Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, boost bazénu, ochrana akumulace, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené, **adaptivní ekvitermní řízení**, **optimalizace FVE a HDO**.
 **Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu, noční teplota, teplota pro dovolenou a 5 bodů uživatelské ekvitermní křivky (`+20`, `+10`, `0`, `-10`, `-20 °C`).
 
 ## Vlastní Lovelace karta (UI)
