@@ -122,7 +122,7 @@ P2W = [
 | **`31`** | `uint8` | **Bitmaska bojleru (`BoilerSet`)** | Bit 0 (`0x01`): Bojler ZAP/VYP (při vypnutí poslat `0x02`, při zapnutí `0x01`/`0x03`)<br>Bit 1 (`0x02`): Senzor bojleru<br>Bit 2 (`0x04`): Boost TUV (při zapnutí poslat `0x07` = `0x01 \| 0x02 \| 0x04`) |
 | **`33`** | `uint8` | **Cílová teplota bojleru** (`°C`) | Celá čísla °C (např. `50`, `51`) |
 | `35` | `uint8` | Cílová teplota bazénu (`°C`) | Při zápisu poslat stávající hodnotu (výchozí `37`) |
-| `37` | `uint8` | **Výkon / frekvence kompresoru** | `0` když kompresor stojí, při chodu např. `18..34` |
+| `37` | `uint8` | **Frekvence kompresoru (`Hz / 2` / rps)** | `0` když kompresor stojí; při chodu platí **`Hz = plain[37] × 2`** (ověřeno proti displeji HE1100Si: `14 → ~27–28 Hz`, `16 → ~31–32 Hz`, `29 → 58 Hz`, `34 → 68 Hz`) |
 | **`48`** | `uint8` | **Handshake zápisu nastavení** | `0` = klid<br>`2` = server posílá novou konfiguraci čerpadlu<br>`1` = čerpadlo změnu přijalo a potvrzuje ji (server následně odpoví `0`) |
 | **`49`** | `uint8` | **Režim termostatu (Rozvrh)** | `1` = ruční režim (`Standard`), `2` = týdenní rozvrh den/noc |
 | **`50..51`** | `uint16` LE | **Denní cílová teplota pokoje** (`°C × 10`) | Např. `215` = `21.5 °C`, `220` = `22.0 °C`, Dovolená `160` = `16.0 °C` |

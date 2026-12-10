@@ -324,6 +324,7 @@ def main() -> None:
     check("sat_req day_temp", t2.day_temperature, 21.5)
     check("sat_req flag48", t2.handshake_flag, 0)
     check("sat_req comp37", t2.compressor_freq, 34)
+    check("sat_req comp37 Hz", t2.compressor_freq_hz, 68)
     check("sat_req equit_curve", t2.equit_curve, 6)
     check("sat_req status_byte", t2.status_byte, 0x0B)
     check("sat_req three_way_valve_boiler False on 0x0B", t2.three_way_valve_boiler, False)

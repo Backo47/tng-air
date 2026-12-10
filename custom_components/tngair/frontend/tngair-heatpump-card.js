@@ -1317,9 +1317,11 @@ class TngAirHeatPumpCard extends HTMLElement {
     const accSubtitle = isEquitherm
       ? `${t(lang, "sch_eq_target")}: ${fmtTemp(effectiveTargetWater)}`
       : `${t(lang, "sch_water_target")}: ${fmtTemp(waterSetpoint ?? waterTemp, 0)}`;
+    const compUnit = this._st("compressor_freq")?.attributes?.unit_of_measurement || "";
+    const compText = compUnit ? `${compFreq ?? 1} ${compUnit}` : `${compFreq ?? 1}`;
     const compBadge = hasCompressorInfo
       ? isCompressorRunning
-        ? t(lang, "sch_comp_run", { f: compFreq ?? 1 })
+        ? t(lang, "sch_comp_run", { f: compText })
         : t(lang, "sch_comp_idle")
       : "";
 

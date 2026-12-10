@@ -202,6 +202,11 @@ class LocalTelemetry:
     uptime_minutes: int
 
     @property
+    def compressor_freq_hz(self) -> int:
+        """Electrical inverter compressor frequency in Hz (plain[37] encodes Hz / 2 / rps)."""
+        return self.compressor_freq * 2
+
+    @property
     def three_way_valve_boiler(self) -> bool:
         """True when the 3-way valve is switched to the DHW boiler (plain[3] & 0x14 == 0x14)."""
         return (self.status_byte & STATUS_BITS_BOILER_VALVE) == STATUS_BITS_BOILER_VALVE

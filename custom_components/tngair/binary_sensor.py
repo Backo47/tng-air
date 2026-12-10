@@ -187,7 +187,8 @@ class TngAirCompressorRunningBinarySensor(TngAirEntity, BinarySensorEntity):
         if telemetry is None:
             return {}
         return {
-            "compressor_frequency": telemetry.compressor_freq,
+            "compressor_frequency": telemetry.compressor_freq_hz,
+            "compressor_raw": telemetry.compressor_freq,
             "boiler_demand": telemetry.boiler_demand,
             "three_way_valve_boiler": telemetry.three_way_valve_boiler,
         }

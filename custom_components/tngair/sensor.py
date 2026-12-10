@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature, UnitOfTime
+from homeassistant.const import UnitOfFrequency, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -134,8 +134,10 @@ LOCAL_SENSORS: tuple[TngAirLocalSensorDescription, ...] = (
         key="compressor_frequency",
         translation_key="compressor_frequency",
         icon="mdi:engine",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda t: t.compressor_freq,
+        value_fn=lambda t: t.compressor_freq_hz,
     ),
     TngAirLocalSensorDescription(
         key="uptime",
