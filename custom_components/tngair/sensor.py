@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import TngAirConfigEntry
 from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
 from .const import EQUIT_CURVE_CUSTOM, EQUIT_CURVE_TO_OPTION
-from .energy import ENERGY_MODES
+from .energy import ENERGY_MODES, parse_time_windows
 from .entity import TngAirEntity
 
 _TEMP_DELTA_DEVICE_CLASS = getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None)
@@ -519,10 +519,17 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
         """Expose live PV surplus, HDO tariff, forecast, and boiler target details."""
         state = self.coordinator.get_energy_state(self._hp_hash)
         decision = self.coordinator.get_energy_decision(self._hp_hash)
+        cfg = self.coordinator.get_energy_config()
+        hdo_configured = bool(cfg.hdo_entity or parse_time_windows(cfg.hdo_vt_schedule))
         attrs: dict[str, Any] = {
             "enabled": state.enabled,
             "baseline_boiler_temp": state.baseline_boiler_temp,
             "solar_active": state.solar_active,
+            "hdo_configured": hdo_configured,
+            "defer_enabled": cfg.defer_enabled,
+            "defer_start_hour": cfg.defer_start_hour,
+            "defer_fallback_hour": cfg.defer_fallback_hour,
+            "eco_boiler_temp": cfg.eco_boiler_temp,
         }
         if decision is not None:
             attrs.update(

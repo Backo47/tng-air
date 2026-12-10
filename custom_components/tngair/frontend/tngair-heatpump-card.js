@@ -108,6 +108,25 @@ const I18N = {
     energy_solar_deferral: "Čeká na slunce",
     energy_high_tariff: "VT útlum",
     energy_pre_high_tariff: "Předehřev NT",
+    energy_title_solar_surplus: "☀ Solární přebytek — nahřívám ze slunce",
+    energy_title_solar_deferral: "☀ Očekává se slunce — bojler čeká na FVE",
+    energy_title_high_tariff: "⚡ Vysoký tarif (VT) — úsporný útlum",
+    energy_title_pre_high_tariff: "⚡ Předehřev před vysokým tarifem",
+    energy_title_paused_vacation: "✈ Optimalizace FVE / HDO pozastavena (Dovolená)",
+    energy_title_normal: "☀ Optimalizace FVE / HDO aktivní",
+    energy_sub_deferral: "Bojler odložen na {t} °C · pojistka nejpozději v {h}:00",
+    energy_sub_surplus: "Bojler → {t} °C · topení {off} °C",
+    energy_sub_vt: "Útlum topení {off} °C · bojler {t} °C",
+    energy_sub_pre_vt: "Předehřev topení {off} °C před příchodem VT",
+    energy_tariff_nt: "NT · nízký tarif",
+    energy_tariff_vt: "VT · vysoký tarif",
+    energy_fc_sunny: "☀ Předpověď: slunečno (odklad od {h}:00)",
+    energy_fc_sunny_now: "☀ Předpověď: slunečno",
+    energy_fc_cloudy: "☁ Předpověď: oblačno (bojler bez odkladu)",
+    energy_export: "Přetok: +{w} W",
+    energy_import: "Odběr: {w} W",
+    energy_pv: "FVE: {w} W",
+    energy_bat: "Baterie: {soc} %",
     adaptive_paused_boiler: "Pozastaveno (ohřev bojleru)",
     adaptive_paused_vacation: "Pozastaveno (Dovolená)",
     adaptive_paused_off: "Pozastaveno (topení vypnuto)",
@@ -217,6 +236,25 @@ const I18N = {
     energy_solar_deferral: "Waiting for sun",
     energy_high_tariff: "High tariff",
     energy_pre_high_tariff: "Pre-heat NT",
+    energy_title_solar_surplus: "☀ PV surplus — boosting from solar",
+    energy_title_solar_deferral: "☀ Sunny forecast — boiler waiting for PV",
+    energy_title_high_tariff: "⚡ High tariff (VT) — setback active",
+    energy_title_pre_high_tariff: "⚡ Pre-heating before high tariff",
+    energy_title_paused_vacation: "✈ PV / HDO optimization paused (Vacation)",
+    energy_title_normal: "☀ PV / HDO optimization active",
+    energy_sub_deferral: "Boiler deferred to {t} °C · fallback at {h}:00",
+    energy_sub_surplus: "Boiler → {t} °C · heating {off} °C",
+    energy_sub_vt: "Heating setback {off} °C · boiler {t} °C",
+    energy_sub_pre_vt: "Pre-heating {off} °C ahead of high tariff",
+    energy_tariff_nt: "NT · low tariff",
+    energy_tariff_vt: "VT · high tariff",
+    energy_fc_sunny: "☀ Forecast: sunny (deferral from {h}:00)",
+    energy_fc_sunny_now: "☀ Forecast: sunny",
+    energy_fc_cloudy: "☁ Forecast: cloudy (no deferral)",
+    energy_export: "Export: +{w} W",
+    energy_import: "Import: {w} W",
+    energy_pv: "PV: {w} W",
+    energy_bat: "Battery: {soc} %",
     adaptive_paused_boiler: "Paused (heating boiler)",
     adaptive_paused_vacation: "Paused (Vacation)",
     adaptive_paused_off: "Paused (heating off)",
@@ -1686,6 +1724,105 @@ class TngAirHeatPumpCard extends HTMLElement {
     `;
   }
 
+  _renderEnergyPanel(lang) {
+    const enSw = this._st("energy_sw");
+    if (!enSw || enSw.state !== "on") return "";
+    const enSt = this._st("energy_state");
+    const mode = enSt?.state || "normal";
+    if (mode === "disabled") return "";
+    const a = enSt?.attributes || {};
+
+    const titleKey = `energy_title_${mode}`;
+    const title = t(lang, I18N[lang]?.[titleKey] ? titleKey : "energy_title_normal");
+
+    const fmtSigned = (v) => {
+      const n = Number(v || 0);
+      return `${n >= 0 ? "+" : ""}${n.toFixed(1)}`;
+    };
+
+    let subtitle = "";
+    const targetB = a.target_boiler_temp ?? a.eco_boiler_temp ?? "—";
+    if (mode === "solar_deferral") {
+      subtitle = t(lang, "energy_sub_deferral", {
+        t: targetB,
+        h: a.defer_fallback_hour ?? 11,
+      });
+    } else if (mode === "solar_surplus") {
+      subtitle = t(lang, "energy_sub_surplus", {
+        t: targetB,
+        off: fmtSigned(a.heating_offset),
+      });
+    } else if (mode === "high_tariff") {
+      subtitle = t(lang, "energy_sub_vt", {
+        off: fmtSigned(a.heating_offset),
+        t: targetB,
+      });
+    } else if (mode === "pre_high_tariff") {
+      subtitle = t(lang, "energy_sub_pre_vt", {
+        off: fmtSigned(a.heating_offset),
+      });
+    }
+
+    const tariffPill = a.hdo_configured
+      ? `<span class="energy-pill ${a.is_high_tariff ? "is-vt" : "is-nt"}">${escapeHtml(
+          t(lang, a.is_high_tariff ? "energy_tariff_vt" : "energy_tariff_nt")
+        )}</span>`
+      : "";
+
+    const metaPills = [];
+    if (a.defer_enabled && a.sunny_day_expected !== null && a.sunny_day_expected !== undefined) {
+      if (a.sunny_day_expected) {
+        metaPills.push(
+          mode === "solar_deferral"
+            ? t(lang, "energy_fc_sunny_now")
+            : t(lang, "energy_fc_sunny", { h: a.defer_start_hour ?? 22 })
+        );
+      } else {
+        metaPills.push(t(lang, "energy_fc_cloudy"));
+      }
+    }
+    if (a.grid_export_w !== null && a.grid_export_w !== undefined) {
+      const gw = Math.round(Number(a.grid_export_w));
+      metaPills.push(
+        gw >= 0
+          ? t(lang, "energy_export", { w: gw })
+          : t(lang, "energy_import", { w: Math.abs(gw) })
+      );
+    }
+    if (a.pv_power_w !== null && a.pv_power_w !== undefined && Number(a.pv_power_w) > 0) {
+      metaPills.push(t(lang, "energy_pv", { w: Math.round(Number(a.pv_power_w)) }));
+    }
+    if (a.battery_soc !== null && a.battery_soc !== undefined) {
+      metaPills.push(t(lang, "energy_bat", { soc: Math.round(Number(a.battery_soc)) }));
+    }
+
+    const boxCls =
+      mode === "solar_surplus"
+        ? "is-solar"
+        : mode === "high_tariff"
+          ? "is-vt"
+          : mode === "solar_deferral" || mode === "pre_high_tariff"
+            ? "is-defer"
+            : "";
+
+    return `
+      <div class="energy-box ${boxCls}">
+        <div class="energy-head">
+          <div class="energy-title">${escapeHtml(title)}</div>
+          ${tariffPill}
+        </div>
+        ${subtitle ? `<div class="energy-sub">${escapeHtml(subtitle)}</div>` : ""}
+        ${
+          metaPills.length
+            ? `<div class="energy-meta">${metaPills
+                .map((p) => `<span class="energy-tag">${escapeHtml(p)}</span>`)
+                .join("")}</div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
   _renderScheduleEditor(lang, pending, climate, presetMode) {
     const liveSched = this._readLiveSchedule();
     if (!liveSched) return "";
@@ -2090,6 +2227,8 @@ class TngAirHeatPumpCard extends HTMLElement {
             }
           </div>
 
+          ${this._renderEnergyPanel(lang)}
+
           ${
             !isEquitherm && waterSetpoint !== null
               ? `
@@ -2325,6 +2464,53 @@ class TngAirHeatPumpCard extends HTMLElement {
       .chip-eq { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); color: #22c55e; }
       .chip-adaptive { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.5); color: #c084fc; }
       .chip-solar { background: rgba(250, 204, 21, 0.18); border-color: rgba(250, 204, 21, 0.55); color: #facc15; }
+      .energy-box {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(34, 197, 94, 0.09);
+        border: 1px solid rgba(34, 197, 94, 0.3);
+      }
+      .energy-box.is-solar {
+        background: rgba(250, 204, 21, 0.12);
+        border-color: rgba(250, 204, 21, 0.45);
+      }
+      .energy-box.is-vt {
+        background: rgba(245, 158, 11, 0.12);
+        border-color: rgba(245, 158, 11, 0.42);
+      }
+      .energy-box.is-defer {
+        background: rgba(56, 189, 248, 0.1);
+        border-color: rgba(56, 189, 248, 0.38);
+      }
+      .energy-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .energy-title { font-size: 0.84rem; font-weight: 600; }
+      .energy-sub { font-size: 0.78rem; color: var(--secondary-text-color); }
+      .energy-pill {
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .energy-pill.is-nt { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+      .energy-pill.is-vt { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+      .energy-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+      .energy-tag {
+        font-size: 0.73rem;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.14));
+        color: var(--primary-text-color);
+      }
       .adaptive-bar {
         display: flex;
         flex-wrap: wrap;
