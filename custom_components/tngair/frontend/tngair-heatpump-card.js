@@ -64,6 +64,7 @@ const I18N = {
     status_heat_boiler: "Topí + Bojler",
     status_heat: "Topí",
     status_boiler: "Ohřívá bojler",
+    status_defrost: "❄ Odmrazování",
     status_idle: "Pohotovost",
     sch_aria: "Schéma tepelného čerpadla",
     sch_outside: "VENKU",
@@ -76,6 +77,7 @@ const I18N = {
     sch_water_target: "Cíl vody",
     sch_comp_run: "Kompresor: {f}",
     sch_comp_idle: "Kompresor stojí",
+    sch_defrost: "❄ Odmrazování ({f})",
     room: "Místnost",
     target: "Cíl",
     toggle_heating: "Zapnout/vypnout topení",
@@ -107,17 +109,27 @@ const I18N = {
     energy_solar_surplus: "Solární ohřev",
     energy_solar_deferral: "Čeká na slunce",
     energy_high_tariff: "VT útlum",
+    energy_vt_battery_bypass: "VT · baterie",
     energy_pre_high_tariff: "Předehřev NT",
+    energy_midday_cop_boost: "Polední ohřev",
     energy_title_solar_surplus: "☀ Solární přebytek — nahřívám ze slunce",
     energy_title_solar_deferral: "☀ Očekává se slunce — bojler čeká na FVE",
     energy_title_high_tariff: "⚡ Vysoký tarif (VT) — úsporný útlum",
+    energy_title_vt_battery_bypass: "🔋 Vysoký tarif (VT) — běží z nabité baterie",
     energy_title_pre_high_tariff: "⚡ Předehřev před vysokým tarifem",
+    energy_title_midday_cop_boost: "☀ Polední ohřev bojleru — nejvyšší COP",
     energy_title_paused_vacation: "✈ Optimalizace FVE / HDO pozastavena (Dovolená)",
     energy_title_normal: "☀ Optimalizace FVE / HDO aktivní",
     energy_sub_deferral: "Bojler odložen na {t} °C · pojistka nejpozději v {h}:00",
     energy_sub_surplus: "Bojler → {t} °C · topení {off} °C",
     energy_sub_vt: "Útlum topení {off} °C · bojler {t} °C",
+    energy_sub_vt_bypass: "Baterie ≥ {soc} % · čerpadlo bez VT omezení",
     energy_sub_pre_vt: "Předehřev topení {off} °C před příchodem VT",
+    energy_sub_midday: "Bojler → {t} °C v nejteplejších hodinách dne",
+    energy_tag_boiler_paused: "Bojler ve VT vypnut",
+    energy_tag_heating_paused: "Topení ve VT pozastaveno",
+    energy_tag_vt_guard_outdoor: "Pauza topení blokována (mráz)",
+    energy_tag_vt_guard_room: "Pauza topení blokována (pokles teploty)",
     energy_tariff_nt: "NT · nízký tarif",
     energy_tariff_vt: "VT · vysoký tarif",
     energy_fc_sunny: "☀ Předpověď: slunečno (odklad od {h}:00)",
@@ -128,6 +140,7 @@ const I18N = {
     energy_pv: "FVE: {w} W",
     energy_bat: "Baterie: {soc} %",
     adaptive_paused_boiler: "Pozastaveno (ohřev bojleru)",
+    adaptive_paused_defrost: "Pozastaveno (odmrazování)",
     adaptive_paused_vacation: "Pozastaveno (Dovolená)",
     adaptive_paused_off: "Pozastaveno (topení vypnuto)",
     const_water_title: "Konstantní teplota topné vody",
@@ -192,6 +205,7 @@ const I18N = {
     status_heat_boiler: "Heating + Boiler",
     status_heat: "Heating",
     status_boiler: "Heating boiler",
+    status_defrost: "❄ Defrosting",
     status_idle: "Idle",
     sch_aria: "Heat pump schematic",
     sch_outside: "OUTSIDE",
@@ -204,6 +218,7 @@ const I18N = {
     sch_water_target: "Water target",
     sch_comp_run: "Compressor: {f}",
     sch_comp_idle: "Compressor idle",
+    sch_defrost: "❄ Defrost ({f})",
     room: "Room",
     target: "Target",
     toggle_heating: "Turn heating on/off",
@@ -235,17 +250,27 @@ const I18N = {
     energy_solar_surplus: "Solar boost",
     energy_solar_deferral: "Waiting for sun",
     energy_high_tariff: "High tariff",
+    energy_vt_battery_bypass: "VT · battery",
     energy_pre_high_tariff: "Pre-heat NT",
+    energy_midday_cop_boost: "Midday COP",
     energy_title_solar_surplus: "☀ PV surplus — boosting from solar",
     energy_title_solar_deferral: "☀ Sunny forecast — boiler waiting for PV",
     energy_title_high_tariff: "⚡ High tariff (VT) — setback active",
+    energy_title_vt_battery_bypass: "🔋 High tariff (VT) — running from charged battery",
     energy_title_pre_high_tariff: "⚡ Pre-heating before high tariff",
+    energy_title_midday_cop_boost: "☀ Midday boiler boost — highest outdoor COP",
     energy_title_paused_vacation: "✈ PV / HDO optimization paused (Vacation)",
     energy_title_normal: "☀ PV / HDO optimization active",
     energy_sub_deferral: "Boiler deferred to {t} °C · fallback at {h}:00",
     energy_sub_surplus: "Boiler → {t} °C · heating {off} °C",
     energy_sub_vt: "Heating setback {off} °C · boiler {t} °C",
+    energy_sub_vt_bypass: "Battery ≥ {soc}% · no VT restriction",
     energy_sub_pre_vt: "Pre-heating {off} °C ahead of high tariff",
+    energy_sub_midday: "Boiler → {t} °C during warmest daytime hours",
+    energy_tag_boiler_paused: "Boiler paused in VT",
+    energy_tag_heating_paused: "Heating paused in VT",
+    energy_tag_vt_guard_outdoor: "Heating pause blocked (frost)",
+    energy_tag_vt_guard_room: "Heating pause blocked (room drop)",
     energy_tariff_nt: "NT · low tariff",
     energy_tariff_vt: "VT · high tariff",
     energy_fc_sunny: "☀ Forecast: sunny (deferral from {h}:00)",
@@ -256,6 +281,7 @@ const I18N = {
     energy_pv: "PV: {w} W",
     energy_bat: "Battery: {soc} %",
     adaptive_paused_boiler: "Paused (heating boiler)",
+    adaptive_paused_defrost: "Paused (defrosting)",
     adaptive_paused_vacation: "Paused (Vacation)",
     adaptive_paused_off: "Paused (heating off)",
     const_water_title: "Constant heating water temperature",
@@ -632,6 +658,8 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "mode_equitherm" || /_(mode_equitherm|ekvitermni_rezim)$/.test(slug)) assign("mode_eq_bin");
         else if (tk === "compressor_running" || icon === "mdi:fan" || /compressor_running|kompresor_bezi/.test(slug)) assign("compressor_running");
         else if (tk === "three_way_valve_boiler" || icon === "mdi:valve" || /three_way_valve_boiler|3cestny_ventil/.test(slug)) assign("valve_boiler");
+        else if (tk === "house_pump" || icon === "mdi:pump" || /house_pump|obehove_cerpadlo/.test(slug)) assign("house_pump");
+        else if (tk === "defrost_active" || icon === "mdi:snowflake-melt" || /defrost_active|odmrazovani/.test(slug)) assign("defrost");
         else if (tk === "settings_pending" || dc === "running" || /settings_pending|ceka_na_potvrzeni/.test(slug)) assign("pending");
       } else if (domain === "select") {
         if (tk === "heating_mode" || icon === "mdi:heating-coil" || /heating_mode|rezim_vytapeni/.test(slug)) assign("heating_mode");
@@ -1347,20 +1375,32 @@ class TngAirHeatPumpCard extends HTMLElement {
       isCompressorRunning,
       compFreq,
       heatingBoilerNow,
+      hasHardwareHousePump,
+      hardwareHousePump,
+      defrostActive,
     } = data;
 
     const fanActive = hasCompressorInfo
       ? isCompressorRunning
       : heatingActive || boilerActive;
-    const boilerFlowActive = heatingBoilerNow;
-    const accFlowActive = hasCompressorInfo
-      ? isCompressorRunning && heatingActive && !boilerFlowActive
-      : heatingActive;
-    const houseFlowActive = hasCompressorInfo
-      ? heatingActive &&
-        (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1)
-      : heatingActive;
+    const boilerFlowActive = heatingBoilerNow && !defrostActive;
+    const accFlowActive = defrostActive
+      ? false
+      : hasCompressorInfo
+        ? isCompressorRunning && heatingActive && !boilerFlowActive
+        : heatingActive;
+    const houseFlowActive = hasHardwareHousePump
+      ? heatingActive && hardwareHousePump
+      : hasCompressorInfo
+        ? heatingActive &&
+          (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1)
+        : heatingActive;
 
+    const outdoorPipeStroke = defrostActive
+      ? "#38bdf8"
+      : fanActive
+        ? "#22c55e"
+        : "var(--divider-color, #475569)";
     const heatStroke = accFlowActive ? "#f97316" : "var(--divider-color, #475569)";
     const houseStroke = houseFlowActive ? "#f97316" : "var(--divider-color, #475569)";
     const boilerStroke = boilerFlowActive ? "#38bdf8" : "var(--divider-color, #475569)";
@@ -1372,30 +1412,32 @@ class TngAirHeatPumpCard extends HTMLElement {
     const compUnit = this._st("compressor_freq")?.attributes?.unit_of_measurement || "";
     const compText = compUnit ? `${compFreq ?? 1} ${compUnit}` : `${compFreq ?? 1}`;
     const compBadge = hasCompressorInfo
-      ? isCompressorRunning
-        ? t(lang, "sch_comp_run", { f: compText })
-        : t(lang, "sch_comp_idle")
+      ? defrostActive
+        ? t(lang, "sch_defrost", { f: compText })
+        : isCompressorRunning
+          ? t(lang, "sch_comp_run", { f: compText })
+          : t(lang, "sch_comp_idle")
       : "";
 
     return `
       <div class="schematic-wrap">
         <svg viewBox="0 0 460 172" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
           <!-- Outdoor unit -->
-          <rect x="6" y="24" width="96" height="124" rx="12" class="sch-box ${fanActive ? "sch-active" : ""}" />
+          <rect x="6" y="24" width="96" height="124" rx="12" class="sch-box ${defrostActive ? "sch-defrost" : fanActive ? "sch-active" : ""}" />
           <circle cx="54" cy="60" r="20" class="sch-fan-ring" />
-          <g class="sch-fan ${fanActive ? "spinning" : ""}" style="transform-origin: 54px 60px">
+          <g class="sch-fan ${fanActive ? "spinning" : ""} ${defrostActive ? "is-defrost" : ""}" style="transform-origin: 54px 60px">
             <path d="M54 60 C48 46, 60 44, 54 60 C68 54, 70 66, 54 60 C60 74, 48 76, 54 60 C40 66, 38 54, 54 60 Z" fill="currentColor" />
           </g>
           <text x="54" y="96" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
           <text x="54" y="114" class="sch-val">${fmtTemp(airTemp)}</text>
-          ${compBadge ? `<text x="54" y="134" class="sch-sub ${fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
+          ${compBadge ? `<text x="54" y="134" class="sch-sub ${defrostActive ? "sch-defrost-lbl" : fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
 
           <!-- Pipe Outdoor -> 3-way valve -->
-          <line x1="102" y1="86" x2="128" y2="86" stroke="${fanActive ? "#22c55e" : "var(--divider-color, #475569)"}" stroke-width="3" class="${fanActive ? "flow-line" : ""}" />
+          <line x1="102" y1="86" x2="128" y2="86" stroke="${outdoorPipeStroke}" stroke-width="3" class="${fanActive ? "flow-line" : ""}" />
 
           <!-- 3-way valve -->
           <circle cx="146" cy="86" r="18" class="sch-box sch-valve" />
-          <path d="M134 86 L146 86" stroke="${fanActive ? "#22c55e" : "var(--divider-color, #475569)"}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M134 86 L146 86" stroke="${outdoorPipeStroke}" stroke-width="2.5" stroke-linecap="round" />
           <path d="M146 86 L146 74" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
           <path d="M146 86 L146 98" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
           <circle cx="146" cy="86" r="3" fill="var(--primary-text-color, #e2e8f0)" />
@@ -1463,6 +1505,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       };
       let detail = "";
       if (adaptiveStatus === "paused_boiler") detail = t(lang, "adaptive_paused_boiler");
+      else if (adaptiveStatus === "paused_defrost") detail = t(lang, "adaptive_paused_defrost");
       else if (adaptiveStatus === "paused_vacation") detail = t(lang, "adaptive_paused_vacation");
       else if (adaptiveStatus === "paused_off") detail = t(lang, "adaptive_paused_off");
       else {
@@ -1757,9 +1800,17 @@ class TngAirHeatPumpCard extends HTMLElement {
         off: fmtSigned(a.heating_offset),
         t: targetB,
       });
+    } else if (mode === "vt_battery_bypass") {
+      subtitle = t(lang, "energy_sub_vt_bypass", {
+        soc: a.vt_battery_bypass_soc ?? 60,
+      });
     } else if (mode === "pre_high_tariff") {
       subtitle = t(lang, "energy_sub_pre_vt", {
         off: fmtSigned(a.heating_offset),
+      });
+    } else if (mode === "midday_cop_boost") {
+      subtitle = t(lang, "energy_sub_midday", {
+        t: targetB,
       });
     }
 
@@ -1795,9 +1846,19 @@ class TngAirHeatPumpCard extends HTMLElement {
     if (a.battery_soc !== null && a.battery_soc !== undefined) {
       metaPills.push(t(lang, "energy_bat", { soc: Math.round(Number(a.battery_soc)) }));
     }
+    if (a.paused_boiler) {
+      metaPills.push(t(lang, "energy_tag_boiler_paused"));
+    }
+    if (a.paused_heating) {
+      metaPills.push(t(lang, "energy_tag_heating_paused"));
+    } else if (a.vt_pause_blocked_reason === "outdoor_cold") {
+      metaPills.push(t(lang, "energy_tag_vt_guard_outdoor"));
+    } else if (a.vt_pause_blocked_reason === "room_drop") {
+      metaPills.push(t(lang, "energy_tag_vt_guard_room"));
+    }
 
     const boxCls =
-      mode === "solar_surplus"
+      mode === "solar_surplus" || mode === "vt_battery_bypass" || mode === "midday_cop_boost"
         ? "is-solar"
         : mode === "high_tariff"
           ? "is-vt"
@@ -2019,6 +2080,27 @@ class TngAirHeatPumpCard extends HTMLElement {
                 : boilerDemand)))
         : boilerActive;
 
+    const housePumpBin = this._st("house_pump");
+    const housePumpAvail =
+      housePumpBin !== null &&
+      housePumpBin.state !== "unavailable" &&
+      housePumpBin.state !== "unknown";
+    const hasHardwareHousePump =
+      housePumpAvail ||
+      (compBinAvail && compRunningBin.attributes?.house_pump_active !== undefined);
+    const hardwareHousePump = housePumpAvail
+      ? housePumpBin.state === "on"
+      : Boolean(compRunningBin?.attributes?.house_pump_active);
+
+    const defrostBin = this._st("defrost");
+    const defrostBinAvail =
+      defrostBin !== null &&
+      defrostBin.state !== "unavailable" &&
+      defrostBin.state !== "unknown";
+    const defrostActive = defrostBinAvail
+      ? defrostBin.state === "on"
+      : Boolean(compRunningBin?.attributes?.defrost_active);
+
     let statusText = t(lang, "status_idle");
     let statusClass = "status-idle";
     if (isVacation) {
@@ -2027,10 +2109,14 @@ class TngAirHeatPumpCard extends HTMLElement {
     } else if (!heatingSwOn && !boilerActive) {
       statusText = t(lang, "status_off");
       statusClass = "status-off";
+    } else if (defrostActive) {
+      statusText = t(lang, "status_defrost");
+      statusClass = "status-defrost";
     } else if (hasCompressorInfo) {
-      const heatingHouseNow =
-        heatingActive &&
-        (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1);
+      const heatingHouseNow = hasHardwareHousePump
+        ? heatingActive && hardwareHousePump
+        : heatingActive &&
+          (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1);
       if (heatingBoilerNow && heatingHouseNow) {
         statusText = t(lang, "status_heat_boiler");
         statusClass = "status-heat";
@@ -2069,6 +2155,9 @@ class TngAirHeatPumpCard extends HTMLElement {
       isCompressorRunning,
       compFreq,
       heatingBoilerNow,
+      hasHardwareHousePump,
+      hardwareHousePump,
+      defrostActive,
     };
 
     const onOff = (flag) => t(lang, flag ? "on" : "off");
@@ -2298,6 +2387,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       }
       .status-heat { background: rgba(249, 115, 22, 0.18); color: #f97316; }
       .status-boiler { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+      .status-defrost { background: rgba(56, 189, 248, 0.24); color: #7dd3fc; }
       .status-vacation { background: rgba(168, 85, 247, 0.2); color: #a855f7; }
       .status-idle { background: var(--secondary-background-color, rgba(148, 163, 184, 0.15)); color: var(--secondary-text-color); }
       .status-off { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
@@ -2350,9 +2440,11 @@ class TngAirHeatPumpCard extends HTMLElement {
       .sch-heat-on { stroke: #f97316; }
       .sch-boiler-on { stroke: #38bdf8; }
       .sch-active { stroke: #22c55e; }
+      .sch-defrost { stroke: #38bdf8; }
       .sch-fan-ring { fill: none; stroke: var(--divider-color, rgba(148, 163, 184, 0.3)); stroke-width: 1.5; }
       .sch-fan { color: var(--secondary-text-color); }
       .sch-fan.spinning { color: #22c55e; animation: spinFan 2.4s linear infinite; }
+      .sch-fan.spinning.is-defrost { color: #38bdf8; }
       .flow-line { stroke-dasharray: 6 5; animation: flowDash 1s linear infinite; }
       .sch-lbl { font-size: 9px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.04em; }
       .sch-val { font-size: 13px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
@@ -2361,6 +2453,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       .sch-valve { stroke: var(--divider-color, rgba(148, 163, 184, 0.45)); }
       .sch-valve-lbl { font-size: 7.5px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.03em; }
       .sch-comp-on { fill: #22c55e; font-weight: 600; }
+      .sch-defrost-lbl { fill: #7dd3fc; font-weight: 600; }
 
       .thermostat-bar {
         display: flex;

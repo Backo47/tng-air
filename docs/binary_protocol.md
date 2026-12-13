@@ -107,7 +107,8 @@ P2W = [
 | Index (`plain`) | Typ | Význam | Poznámky / bity |
 |---|---|---|---|
 | `0` | `uint8` | Magic header | Vždy `0xAA` |
-| `3` | `uint8` | Stavový bajt čerpadla | `0x0B` (`0000 1011`) = klid / topení do akumulace; `0x1F` (`0001 1111`) = aktivní ohřev bojleru TUV. **Bity `0x14` (`bit2 \| bit4`)** přesně a na vteřinu spolehlivě indikují přepnutí **3cestného ventilu na bojler TUV** (ověřeno na 3 cyklech ohřevu TUV na HE1100Si). |
+| `3` | `uint8` | **Stavový bajt čerpadla (`plain[3]`)** | Plně dekódováno z živých stavů `0x08`, `0x09`, `0x0A`, `0x0B`, `0x1D`, `0x1F` na HE1100Si:<br>• `bit0 (0x01)`: primární okruh TČ běží (kopíruje kompresor/primární čerpadlo)<br>• `bit1 (0x02)`: **oběhové čerpadlo domu / požadavek pokojového termostatu** (`0x0A`/`0x0B`/`0x1F` = běží, `0x08`/`0x09`/`0x1D` = stojí)<br>• `bit2 + bit4 (0x14)`: **3cestný ventil přepnutý na bojler TUV** (`0x1D` = jen bojler, `0x1F` = bojler + topení do domu)<br>• `bit3 (0x08)`: vždy `1` |
+| `5` | `uint8` | Stav běhu kompresoru / primárního okruhu | `0x00` (klid) / `0x01` (běží) — kopíruje `plain[3] & 0x01` s cca 1min zpožděním při startu |
 | `7..8` | `int16` LE | Provozní teplota 1 (`°C × 10`) | Teplota výstupní topné vody / kondenzátoru (`op_temp_1`) |
 | `9..10` | `int16` LE | Provozní teplota 2 (`°C × 10`) | Teplota zpátečky (`op_temp_2`) |
 | `11..12` | `int16` LE | Provozní teplota 3 (`°C × 10`) | Teplota výparníku / chladiva (`op_temp_3`) |
@@ -140,13 +141,23 @@ P2W = [
 | Index (`plain`) | Pozorované hodnoty (hex) | Stav / poznámka |
 |---|---|---|
 | `1..2` | `d1 82` | Konstantní napříč všemi zachycenými snímky |
-| `4..6` | `09 01 00` | Konstantní napříč snímky |
+| `4, 6` | `09`, `00` | Konstantní napříč snímky (`plain[5]` viz výše) |
 | `24` | `38` | Pevné / interní nastavení topného okruhu |
 | `42..43` | `62 0e` | Konstantní napříč snímky |
 | `75..76, 78` | `00 01`, `00` | Konstantní bajty kolem `plain[77]` (`EquitCurve`) |
 | `84..90` | `01 01 01 00 14 00 00 f6` | Pravděpodobně `ExtendedHeatSet` / pomocné limity a konstanty |
 | `91..121` | `ff` × 31 | Nevyužitá / výplňová oblast |
 | `122` | `02` | Konstantní napříč snímky |
+
+### Autonomní odmrazování venkovní jednotky (Reverse-Cycle Defrost)
+
+Analýzou 838 po sobě jdoucích surových rámců (14 hodin provozu včetně cyklu odmrazování) bylo potvrzeno, že vnitřní řídicí deska nepřepíná žádný speciální stavový bit pro odmrazování — venkovní invertorová jednotka si 4cestný ventil spouští autonomně. Odmrazování má ale naprosto jednoznačný fyzikální podpis v provozních teplotách a frekvenci kompresoru:
+
+- `compressor_freq_hz` vyskočí typicky na **`82 Hz`** (`plain[37] == 41`),
+- **`op_temp_4` (výstup kompresoru) klesne POD `op_temp_1` (výstupní topná voda)** (např. `29.1 °C < 30.7 °C`, `27.6 °C < 29.2 °C`), zatímco při běžném topení je `op_temp_4` o `+10` až `+20 °C` **nad** `op_temp_1` (`48.5 °C` vs. `36.8 °C`),
+- venkovní teplota je v zóně námrazy (`air_temperature <= 8.0 °C`).
+
+Na základě této kombinace integrace spolehlivě detekuje `defrost_active` bez falešných poplachů, pozastavuje adaptivní PI regulátor (`paused_defrost`) a zobrazuje stav `❄ Odmrazování`.
 
 ---
 

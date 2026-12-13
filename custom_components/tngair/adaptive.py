@@ -236,6 +236,7 @@ class AdaptiveInputs:
     wind_speed_kmh: float | None = None
     forecast_delta_c: float | None = None
     energy_offset_c: float = 0.0
+    defrost_active: bool = False
     current_curve: dict[str, int] | None = None
     current_heating_mode: int | None = None
     current_equit_curve: int | None = None
@@ -396,6 +397,8 @@ def evaluate_adaptive(
         return _paused("paused_off")
     if inputs.boiler_heating_now:
         return _paused("paused_boiler")
+    if inputs.defrost_active:
+        return _paused("paused_defrost")
     if base_curve is None:
         return _paused("paused_off")
 

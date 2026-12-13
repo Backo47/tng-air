@@ -27,7 +27,9 @@ ENERGY_MODES: list[str] = [
     "solar_surplus",
     "solar_deferral",
     "high_tariff",
+    "vt_battery_bypass",
     "pre_high_tariff",
+    "midday_cop_boost",
     "paused_vacation",
 ]
 
@@ -41,8 +43,10 @@ SUNNY_FORECAST_CONDITIONS: frozenset[str] = frozenset(
 SOLAR_START_SUSTAIN_S = 180.0  # Require 3 min of surplus before activating.
 SOLAR_STOP_HOLD_S = 600.0  # Require 10 min of import/deficit before stopping.
 BATTERY_HYSTERESIS_PCT = 8.0
+VT_BYPASS_HYSTERESIS_PCT = 5.0
 BOILER_WRITE_MIN_INTERVAL_S = 600.0  # Min 10 min between automatic boiler writes.
 PRE_VT_LOOKAHEAD_MIN = 60
+MAX_BOILER_TEMP_C = 60
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -147,6 +151,7 @@ class EnergyConfig:
     surplus_start_w: int = 1500
     surplus_stop_w: int = 300
     min_battery_soc: int = 80
+    pv_use_production: bool = False
     solar_boiler_temp: int = 56
     solar_heating_boost: float = 2.0
 
@@ -155,11 +160,22 @@ class EnergyConfig:
     defer_fallback_hour: int = 11
     eco_boiler_temp: int = 42
 
+    midday_boiler_enabled: bool = False
+    midday_start_hour: int = 12
+    midday_end_hour: int = 15
+    midday_boiler_boost: int = 2
+
     hdo_entity: str | None = None  # binary_sensor: on = NT (low tariff), off = VT (high)
     hdo_vt_schedule: str = ""
     vt_heating_offset: float = -2.0
     pre_vt_boost: float = 1.0
     vt_defer_boiler: bool = True
+    vt_boiler_off: bool = False
+    vt_boiler_min_temp: float = 35.0
+    vt_heating_pause: bool = False
+    vt_pause_min_outdoor_temp: float = -10.0
+    vt_pause_max_room_drop: float = 0.5
+    vt_battery_bypass_soc: int = 60
 
 
 @dataclass
@@ -171,6 +187,11 @@ class EnergyInputs:
     vacation_active: bool
     boiler_on: bool
     current_boiler_temp: int | None
+    heating_on: bool = True
+    boiler_temperature: float | None = None
+    outdoor_temp: float | None = None
+    room_temp: float | None = None
+    target_room_temp: float | None = None
     pv_power_w: float | None = None
     grid_power_w: float | None = None
     battery_soc: float | None = None
@@ -186,10 +207,16 @@ class EnergyDecision:
     heating_offset: float
     target_boiler_temp: int | None
     should_write_boiler: bool
+    target_boiler_on: bool | None = None
+    should_write_boiler_on: bool = False
+    target_heating_on: bool | None = None
+    should_write_heating_on: bool = False
     grid_export_w: float | None = None
     pv_power_w: float | None = None
     battery_soc: float | None = None
     is_high_tariff: bool = False
+    battery_vt_bypass: bool = False
+    vt_pause_blocked_reason: str | None = None
     sunny_day_expected: bool | None = None
 
 
@@ -199,7 +226,12 @@ class EnergyState:
 
     enabled: bool = False
     baseline_boiler_temp: int | None = None
+    baseline_boiler_on: bool | None = None
+    baseline_heating_on: bool | None = None
+    paused_boiler_by_energy: bool = False
+    paused_heating_by_energy: bool = False
     solar_active: bool = False
+    vt_bypass_active: bool = False
     surplus_since_ts: float | None = None
     deficit_since_ts: float | None = None
     last_boiler_write_ts: float | None = None
@@ -208,6 +240,10 @@ class EnergyState:
         return {
             "enabled": self.enabled,
             "baseline_boiler_temp": self.baseline_boiler_temp,
+            "baseline_boiler_on": self.baseline_boiler_on,
+            "baseline_heating_on": self.baseline_heating_on,
+            "paused_boiler_by_energy": self.paused_boiler_by_energy,
+            "paused_heating_by_energy": self.paused_heating_by_energy,
             "solar_active": self.solar_active,
             "last_boiler_write_ts": self.last_boiler_write_ts,
         }
@@ -221,6 +257,18 @@ class EnergyState:
                 if data.get("baseline_boiler_temp") is not None
                 else None
             ),
+            baseline_boiler_on=(
+                bool(data["baseline_boiler_on"])
+                if data.get("baseline_boiler_on") is not None
+                else None
+            ),
+            baseline_heating_on=(
+                bool(data["baseline_heating_on"])
+                if data.get("baseline_heating_on") is not None
+                else None
+            ),
+            paused_boiler_by_energy=bool(data.get("paused_boiler_by_energy", False)),
+            paused_heating_by_energy=bool(data.get("paused_heating_by_energy", False)),
             solar_active=bool(data.get("solar_active", False)),
             last_boiler_write_ts=(
                 float(data["last_boiler_write_ts"])
@@ -244,6 +292,7 @@ def evaluate_energy(
 
     if not state.enabled:
         state.solar_active = False
+        state.vt_bypass_active = False
         state.surplus_since_ts = None
         state.deficit_since_ts = None
         return EnergyDecision(
@@ -260,13 +309,43 @@ def evaluate_energy(
 
     if inputs.vacation_active:
         state.solar_active = False
+        state.vt_bypass_active = False
         state.surplus_since_ts = None
         state.deficit_since_ts = None
+        # Restore any switches paused during VT so vacation never leaves them stuck OFF.
+        vac_boiler_on: bool | None = None
+        vac_write_boiler_on = False
+        if state.paused_boiler_by_energy:
+            restore_b = (
+                state.baseline_boiler_on if state.baseline_boiler_on is not None else True
+            )
+            vac_boiler_on = restore_b
+            vac_write_boiler_on = inputs.boiler_on != restore_b
+            if not vac_write_boiler_on:
+                state.paused_boiler_by_energy = False
+
+        vac_heating_on: bool | None = None
+        vac_write_heating_on = False
+        if state.paused_heating_by_energy:
+            restore_h = (
+                state.baseline_heating_on
+                if state.baseline_heating_on is not None
+                else True
+            )
+            vac_heating_on = restore_h
+            vac_write_heating_on = inputs.heating_on != restore_h
+            if not vac_write_heating_on:
+                state.paused_heating_by_energy = False
+
         return EnergyDecision(
             mode="paused_vacation",
             heating_offset=0.0,
             target_boiler_temp=None,
             should_write_boiler=False,
+            target_boiler_on=vac_boiler_on,
+            should_write_boiler_on=vac_write_boiler_on,
+            target_heating_on=vac_heating_on,
+            should_write_heating_on=vac_write_heating_on,
             grid_export_w=round(grid_export_w, 1) if grid_export_w is not None else None,
             pv_power_w=inputs.pv_power_w,
             battery_soc=inputs.battery_soc,
@@ -290,7 +369,23 @@ def evaluate_energy(
             >= float(config.min_battery_soc) - BATTERY_HYSTERESIS_PCT
         )
 
-        if grid_export_w is not None:
+        if grid_export_w is not None and config.pv_use_production and inputs.pv_power_w is not None:
+            # Hybrid battery inverters (GoodWe, etc.) hold grid export ~0 W while
+            # charging the battery. Allow triggering directly from PV production
+            # once battery SoC >= min_battery_soc, while still stopping if the
+            # grid starts importing or PV production collapses.
+            power_start = (
+                grid_export_w >= float(config.surplus_start_w)
+                or inputs.pv_power_w >= float(config.surplus_start_w)
+            )
+            power_deficit = (
+                grid_export_w < -float(config.surplus_stop_w)
+                or (
+                    inputs.pv_power_w < float(config.surplus_stop_w)
+                    and grid_export_w < float(config.surplus_stop_w)
+                )
+            )
+        elif grid_export_w is not None:
             power_start = grid_export_w >= float(config.surplus_start_w)
             # While running on solar boost, heat pump consumes part of surplus:
             # only treat as deficit once grid is actually importing > surplus_stop_w.
@@ -325,13 +420,28 @@ def evaluate_energy(
         state.surplus_since_ts = None
         state.deficit_since_ts = None
 
-    # --- 2. HDO Tariff (NT / VT) evaluation --------------------------------
+    # --- 2. HDO Tariff (NT / VT) & battery VT bypass evaluation ------------
     vt_windows = parse_time_windows(config.hdo_vt_schedule)
     minute_of_day = inputs.now_local.hour * 60 + inputs.now_local.minute
     if inputs.hdo_low_tariff is not None:
         is_high_tariff = not inputs.hdo_low_tariff
     else:
         is_high_tariff = is_minute_in_windows(minute_of_day, vt_windows)
+
+    if (
+        is_high_tariff
+        and config.vt_battery_bypass_soc > 0
+        and inputs.battery_soc is not None
+    ):
+        if not state.vt_bypass_active:
+            if inputs.battery_soc >= float(config.vt_battery_bypass_soc):
+                state.vt_bypass_active = True
+        else:
+            if inputs.battery_soc < float(config.vt_battery_bypass_soc) - VT_BYPASS_HYSTERESIS_PCT:
+                state.vt_bypass_active = False
+    else:
+        state.vt_bypass_active = False
+    battery_vt_bypass = is_high_tariff and state.vt_bypass_active
 
     mins_to_vt = minutes_until_next_window(minute_of_day, vt_windows)
     is_pre_vt = (
@@ -341,7 +451,7 @@ def evaluate_energy(
         and config.pre_vt_boost > 0.0
     )
 
-    # --- 3. Sunny-day evening/morning boiler deferral ----------------------
+    # --- 3. Sunny-day evening/morning boiler deferral & midday COP boost ---
     in_defer_span = is_in_deferral_window(
         inputs.now_local.hour, config.defer_start_hour, config.defer_fallback_hour
     )
@@ -349,6 +459,14 @@ def evaluate_energy(
         config.defer_enabled
         and in_defer_span
         and inputs.sunny_day_expected is True
+    )
+    in_midday_span = is_in_deferral_window(
+        inputs.now_local.hour, config.midday_start_hour, config.midday_end_hour
+    )
+    midday_cop_active = (
+        config.midday_boiler_enabled
+        and in_midday_span
+        and config.midday_boiler_boost > 0
     )
 
     # --- 4. Resolve priority mode, heating offset, and boiler setpoint -----
@@ -363,11 +481,20 @@ def evaluate_energy(
         if baseline_boiler is not None
         else int(config.solar_boiler_temp)
     )
+    midday_boiler = (
+        min(MAX_BOILER_TEMP_C, baseline_boiler + int(config.midday_boiler_boost))
+        if baseline_boiler is not None
+        else None
+    )
 
     if state.solar_active:
         mode = "solar_surplus"
         heating_offset = round(_clamp(config.solar_heating_boost, 0.0, 5.0), 2)
         target_boiler = solar_boiler
+    elif battery_vt_bypass:
+        mode = "vt_battery_bypass"
+        heating_offset = 0.0
+        target_boiler = eco_boiler if solar_deferral_active else baseline_boiler
     elif is_high_tariff:
         mode = "high_tariff"
         heating_offset = round(_clamp(config.vt_heating_offset, -5.0, 0.0), 2)
@@ -381,16 +508,134 @@ def evaluate_energy(
     elif is_pre_vt:
         mode = "pre_high_tariff"
         heating_offset = round(_clamp(config.pre_vt_boost, 0.0, 3.0), 2)
-        target_boiler = baseline_boiler
+        target_boiler = midday_boiler if midday_cop_active else baseline_boiler
+    elif midday_cop_active:
+        mode = "midday_cop_boost"
+        heating_offset = 0.0
+        target_boiler = midday_boiler
     else:
         mode = "normal"
         heating_offset = 0.0
         target_boiler = baseline_boiler
 
-    # --- 5. Boiler write decision (only when enabled, changed, & rate-safe) -
+    # --- 5. High-tariff switch pausing (boiler_on / heating_on) + safety ---
+    target_boiler_on: bool | None = None
+    should_write_boiler_on = False
+    target_heating_on: bool | None = None
+    should_write_heating_on = False
+    vt_pause_blocked_reason: str | None = None
+
+    if mode == "high_tariff":
+        # 5a. Boiler pause during VT (with minimum tank temperature safety floor).
+        if config.vt_boiler_off:
+            boiler_too_cold = (
+                inputs.boiler_temperature is not None
+                and inputs.boiler_temperature < float(config.vt_boiler_min_temp)
+            )
+            if not boiler_too_cold:
+                if inputs.boiler_on or state.paused_boiler_by_energy:
+                    if not state.paused_boiler_by_energy:
+                        state.baseline_boiler_on = inputs.boiler_on
+                    state.paused_boiler_by_energy = True
+                    target_boiler_on = False
+                    should_write_boiler_on = inputs.boiler_on is True
+            elif state.paused_boiler_by_energy:
+                restore_b = (
+                    state.baseline_boiler_on
+                    if state.baseline_boiler_on is not None
+                    else True
+                )
+                target_boiler_on = restore_b
+                should_write_boiler_on = inputs.boiler_on != restore_b
+                if not should_write_boiler_on:
+                    state.paused_boiler_by_energy = False
+        elif state.paused_boiler_by_energy:
+            restore_b = (
+                state.baseline_boiler_on
+                if state.baseline_boiler_on is not None
+                else True
+            )
+            target_boiler_on = restore_b
+            should_write_boiler_on = inputs.boiler_on != restore_b
+            if not should_write_boiler_on:
+                state.paused_boiler_by_energy = False
+
+        # 5b. Heating pause during VT (with outdoor frost & room-drop safety guards).
+        if config.vt_heating_pause:
+            outdoor_too_cold = (
+                inputs.outdoor_temp is not None
+                and inputs.outdoor_temp < float(config.vt_pause_min_outdoor_temp)
+            )
+            room_too_cold = (
+                inputs.room_temp is not None
+                and inputs.target_room_temp is not None
+                and (inputs.target_room_temp - inputs.room_temp)
+                >= float(config.vt_pause_max_room_drop)
+            )
+            if outdoor_too_cold:
+                vt_pause_blocked_reason = "outdoor_cold"
+            elif room_too_cold:
+                vt_pause_blocked_reason = "room_drop"
+
+            if vt_pause_blocked_reason is None:
+                if inputs.heating_on or state.paused_heating_by_energy:
+                    if not state.paused_heating_by_energy:
+                        state.baseline_heating_on = inputs.heating_on
+                    state.paused_heating_by_energy = True
+                    target_heating_on = False
+                    should_write_heating_on = inputs.heating_on is True
+            elif state.paused_heating_by_energy:
+                restore_h = (
+                    state.baseline_heating_on
+                    if state.baseline_heating_on is not None
+                    else True
+                )
+                target_heating_on = restore_h
+                should_write_heating_on = inputs.heating_on != restore_h
+                if not should_write_heating_on:
+                    state.paused_heating_by_energy = False
+        elif state.paused_heating_by_energy:
+            restore_h = (
+                state.baseline_heating_on
+                if state.baseline_heating_on is not None
+                else True
+            )
+            target_heating_on = restore_h
+            should_write_heating_on = inputs.heating_on != restore_h
+            if not should_write_heating_on:
+                state.paused_heating_by_energy = False
+    else:
+        # Outside active VT restriction (NT, solar surplus, or battery bypass):
+        # immediately restore any switches paused by the optimizer.
+        if state.paused_boiler_by_energy:
+            restore_b = (
+                state.baseline_boiler_on
+                if state.baseline_boiler_on is not None
+                else True
+            )
+            target_boiler_on = restore_b
+            should_write_boiler_on = inputs.boiler_on != restore_b
+            if not should_write_boiler_on:
+                state.paused_boiler_by_energy = False
+
+        if state.paused_heating_by_energy:
+            restore_h = (
+                state.baseline_heating_on
+                if state.baseline_heating_on is not None
+                else True
+            )
+            target_heating_on = restore_h
+            should_write_heating_on = inputs.heating_on != restore_h
+            if not should_write_heating_on:
+                state.paused_heating_by_energy = False
+
+    # --- 6. Boiler setpoint write decision (when enabled, changed, & rate-safe)
+    effective_boiler_on = (
+        target_boiler_on if target_boiler_on is not None else inputs.boiler_on
+    )
     should_write_boiler = False
     if (
-        inputs.boiler_on
+        effective_boiler_on
         and target_boiler is not None
         and inputs.current_boiler_temp is not None
         and int(target_boiler) != int(inputs.current_boiler_temp)
@@ -407,9 +652,15 @@ def evaluate_energy(
         heating_offset=heating_offset,
         target_boiler_temp=int(target_boiler) if target_boiler is not None else None,
         should_write_boiler=should_write_boiler,
+        target_boiler_on=target_boiler_on,
+        should_write_boiler_on=should_write_boiler_on,
+        target_heating_on=target_heating_on,
+        should_write_heating_on=should_write_heating_on,
         grid_export_w=round(grid_export_w, 1) if grid_export_w is not None else None,
         pv_power_w=round(inputs.pv_power_w, 1) if inputs.pv_power_w is not None else None,
         battery_soc=round(inputs.battery_soc, 1) if inputs.battery_soc is not None else None,
         is_high_tariff=is_high_tariff,
+        battery_vt_bypass=battery_vt_bypass,
+        vt_pause_blocked_reason=vt_pause_blocked_reason,
         sunny_day_expected=inputs.sunny_day_expected,
     )

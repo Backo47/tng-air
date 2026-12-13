@@ -635,6 +635,7 @@ def main() -> None:
         vt_heating_offset=-2.0,
         pre_vt_boost=1.0,
         vt_defer_boiler=True,
+        vt_battery_bypass_soc=0,
     )
     en_state = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
 
@@ -764,6 +765,248 @@ def main() -> None:
     )
     check("adaptive includes energy_term +2.0", d_en.energy_term, 2.0)
     check("adaptive pauses learning during energy offset", d_en.learned_updated, False)
+
+    # 7. Hardware pump bits (plain[3]) & reverse-cycle defrost detection + adaptive pause
+    print("\nHardware pump bits (plain[3]) & defrost detection:")
+    def _tel(status_byte: int, comp_raw: int, op1: float, op4: float, air: float) -> protocol.LocalTelemetry:
+        curve = {"P20": 20, "P10": 32, "P0": 42, "M10": 48, "M20": 50}
+        return protocol.LocalTelemetry(
+            magic=0xAA,
+            header_bytes=bytes([0xD1, 0x82, status_byte, 0x09, 0x01, 0x00]),
+            status_byte=status_byte,
+            boiler_demand=bool(status_byte & 0x02),
+            op_temp_1=op1,
+            op_temp_2=28.0,
+            op_temp_3=5.8,
+            op_temp_4=op4,
+            air_temperature=air,
+            boiler_temperature=50.0,
+            accumulation_temperature=36.0,
+            room_temperature=21.5,
+            heat_byte=0x83,
+            heating_on=True,
+            mode_equitherm=True,
+            heating_boost=False,
+            heating_temp_const=36,
+            equit_curve=6,
+            active_equitherm_curve=curve,
+            custom_equitherm_curve=curve,
+            boiler_byte=0x03,
+            boiler_on=True,
+            boiler_sensor=True,
+            boiler_boost=False,
+            boiler_temp=50,
+            pool_temp=37,
+            compressor_freq=comp_raw,
+            handshake_flag=0,
+            thermostat_mode=1,
+            day_temperature=21.5,
+            night_temperature=21.5,
+            weekly_schedule=[[True] * 24 for _ in range(7)],
+            day_of_week=1,
+            hour=10,
+            minute=15,
+            uptime_minutes=100,
+        )
+
+    t_idle = _tel(0x08, 0, 35.0, 36.0, 0.0)
+    t_acc = _tel(0x09, 28, 36.8, 48.5, -0.4)
+    t_call = _tel(0x0A, 0, 35.0, 36.0, 0.0)
+    t_heat = _tel(0x0B, 28, 36.8, 48.5, -0.4)
+    t_boil_only = _tel(0x1D, 29, 53.0, 68.0, 2.0)
+    t_boil_house = _tel(0x1F, 29, 53.0, 68.0, 2.0)
+    # Real captured defrost cycle (10:13 -> 10:19):
+    t_defrost_peak = _tel(0x0B, 41, 30.7, 29.1, -0.7)  # 82 Hz, op4 < op1
+    t_defrost_end = _tel(0x0B, 7, 31.3, 30.1, -0.3)    # 14 Hz, op4 < op1
+    t_post_defrost = _tel(0x0B, 29, 36.8, 48.5, -0.4)  # 58 Hz, normal heating
+
+    check("0x08 primary=False house=False valve=False", (t_idle.primary_pump_active, t_idle.house_pump_active, t_idle.three_way_valve_boiler), (False, False, False))
+    check("0x09 primary=True house=False valve=False", (t_acc.primary_pump_active, t_acc.house_pump_active, t_acc.three_way_valve_boiler), (True, False, False))
+    check("0x0A primary=False house=True valve=False", (t_call.primary_pump_active, t_call.house_pump_active, t_call.three_way_valve_boiler), (False, True, False))
+    check("0x0B primary=True house=True valve=False", (t_heat.primary_pump_active, t_heat.house_pump_active, t_heat.three_way_valve_boiler), (True, True, False))
+    check("0x1D primary=True house=False valve=True", (t_boil_only.primary_pump_active, t_boil_only.house_pump_active, t_boil_only.three_way_valve_boiler), (True, False, True))
+    check("0x1F primary=True house=True valve=True", (t_boil_house.primary_pump_active, t_boil_house.house_pump_active, t_boil_house.three_way_valve_boiler), (True, True, True))
+    check("defrost detected at 82Hz op4<op1", t_defrost_peak.defrost_active, True)
+    check("defrost detected at tail 14Hz op4<op1", t_defrost_end.defrost_active, True)
+    check("no defrost during normal heating", t_post_defrost.defrost_active, False)
+    check("no defrost when compressor idle", t_idle.defrost_active, False)
+
+    d_defrost = adaptive.evaluate_adaptive(
+        ad_state,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=12000.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            defrost_active=True,
+            room_temp=21.0,
+            target_room_temp=21.5,
+            outdoor_temp=-0.7,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive pauses during defrost", d_defrost.status, "paused_defrost")
+    check("adaptive skips write during defrost", d_defrost.should_write, False)
+
+    # 8. Five new FVE + HDO optimizations (v0.13.0)
+    print("\nFVE + HDO v0.13.0 rules (VT boiler/heating pause + guards, battery bypass, PV production, midday COP):")
+    en_cfg2 = energy.EnergyConfig(
+        grid_export_positive=True,  # GoodWe +W = export, -W = import
+        surplus_start_w=1500,
+        surplus_stop_w=300,
+        min_battery_soc=50,
+        pv_use_production=True,
+        solar_boiler_temp=54,
+        solar_heating_boost=2.0,
+        defer_enabled=False,
+        midday_boiler_enabled=True,
+        midday_start_hour=12,
+        midday_end_hour=15,
+        midday_boiler_boost=2,
+        hdo_vt_schedule="07:00-08:00,17:00-18:00",
+        vt_heating_offset=-2.0,
+        pre_vt_boost=1.0,
+        vt_defer_boiler=True,
+        vt_boiler_off=True,
+        vt_boiler_min_temp=35.0,
+        vt_heating_pause=True,
+        vt_pause_min_outdoor_temp=-10.0,
+        vt_pause_max_room_drop=0.5,
+        vt_battery_bypass_soc=60,
+    )
+    en_s2 = energy.EnergyState(enabled=True, baseline_boiler_temp=50, baseline_boiler_on=True, baseline_heating_on=True)
+
+    # 8a. VT with low battery (30%) -> pauses both boiler_on and heating_on!
+    d_vt_pause = energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 13, 7, 15),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=46.0,
+            outdoor_temp=-2.0,
+            room_temp=21.4,
+            target_room_temp=21.5,
+            grid_power_w=-400.0,
+            pv_power_w=0.0,
+            battery_soc=30.0,
+        ),
+    )
+    check("VT pauses boiler_on", (d_vt_pause.target_boiler_on, d_vt_pause.should_write_boiler_on), (False, True))
+    check("VT pauses heating_on", (d_vt_pause.target_heating_on, d_vt_pause.should_write_heating_on), (False, True))
+    check("VT skips boiler_temp write while turning boiler off", d_vt_pause.should_write_boiler, False)
+
+    # 8b. Safety guard: room drops by 0.5 C during VT -> resumes heating_on immediately!
+    d_vt_guard = energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1300.0,
+            now_local=datetime(2026, 12, 13, 7, 30),
+            vacation_active=False,
+            boiler_on=False,
+            heating_on=False,
+            current_boiler_temp=50,
+            boiler_temperature=34.0,  # also below 35 C safety floor!
+            outdoor_temp=-2.0,
+            room_temp=21.0,
+            target_room_temp=21.5,
+            grid_power_w=-400.0,
+            pv_power_w=0.0,
+            battery_soc=30.0,
+        ),
+    )
+    check("VT room-drop guard restores heating_on", (d_vt_guard.target_heating_on, d_vt_guard.should_write_heating_on, d_vt_guard.vt_pause_blocked_reason), (True, True, "room_drop"))
+    check("VT boiler safety <35C restores boiler_on", (d_vt_guard.target_boiler_on, d_vt_guard.should_write_boiler_on), (True, True))
+
+    # 8c. VT with charged battery (75% >= 60%) -> battery bypass!
+    en_s2.paused_boiler_by_energy = False
+    en_s2.paused_heating_by_energy = False
+    d_bypass = energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=2000.0,
+            now_local=datetime(2026, 12, 13, 17, 15),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=48.0,
+            outdoor_temp=0.0,
+            room_temp=21.5,
+            target_room_temp=21.5,
+            grid_power_w=0.0,
+            pv_power_w=0.0,
+            battery_soc=75.0,
+        ),
+    )
+    check("VT battery bypass mode", (d_bypass.mode, d_bypass.battery_vt_bypass, d_bypass.heating_offset), ("vt_battery_bypass", True, 0.0))
+    check("VT battery bypass does not pause switches", (d_bypass.should_write_boiler_on, d_bypass.should_write_heating_on), (False, False))
+
+    # 8d. Midday COP boost at 13:00 (NT, no PV surplus) -> raises boiler 50 -> 52 C
+    d_mid = energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=3000.0,
+            now_local=datetime(2026, 12, 13, 13, 0),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            grid_power_w=-300.0,
+            pv_power_w=200.0,
+            battery_soc=40.0,
+        ),
+    )
+    check("midday COP boost mode & boiler 52", (d_mid.mode, d_mid.target_boiler_temp, d_mid.should_write_boiler), ("midday_cop_boost", 52, True))
+
+    # 8e. PV production trigger while battery is charging (grid=0 W, PV=2200 W, battery=55% >= 50%)
+    energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=4000.0,
+            now_local=datetime(2026, 12, 13, 13, 10),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            grid_power_w=0.0,
+            pv_power_w=2200.0,
+            battery_soc=55.0,
+        ),
+    )
+    d_pv_prod = energy.evaluate_energy(
+        en_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=4200.0,
+            now_local=datetime(2026, 12, 13, 13, 14),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            grid_power_w=0.0,
+            pv_power_w=2200.0,
+            battery_soc=58.0,
+        ),
+    )
+    check("pv_use_production starts solar_surplus at 0W export", (d_pv_prod.mode, d_pv_prod.target_boiler_temp), ("solar_surplus", 54))
+
+    # 8f. EnergyState round-trip persistence of pause flags
+    en_s2.paused_boiler_by_energy = True
+    en_s2.paused_heating_by_energy = True
+    rt = energy.EnergyState.from_dict(en_s2.to_dict())
+    check("EnergyState persists pause flags", (rt.paused_boiler_by_energy, rt.paused_heating_by_energy), (True, True))
 
     print()
     if failures:

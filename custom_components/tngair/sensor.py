@@ -17,7 +17,6 @@ from homeassistant.const import UnitOfFrequency, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from . import TngAirConfigEntry
 from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
@@ -312,6 +311,7 @@ OPERATING_STATES: list[str] = [
     "heating",
     "boiler",
     "heating_and_boiler",
+    "defrost",
     "vacation",
 ]
 
@@ -350,18 +350,11 @@ class TngAirOperatingStateSensor(TngAirEntity, SensorEntity):
             return "off"
 
         if telemetry is not None:
+            if telemetry.defrost_active:
+                return "defrost"
             comp_running = telemetry.compressor_freq > 0
             heating_boiler_now = telemetry.three_way_valve_boiler
-            tid = snap.raw.get("ThermostatId")
-            thermostat = data.thermostats.get(tid) if (data and tid) else None
-            target_temp = (
-                thermostat.active_target_temperature(dt_util.now())
-                if thermostat is not None
-                else None
-            )
-            heating_house_now = heating_enabled and (
-                target_temp is None or telemetry.room_temperature < target_temp + 0.1
-            )
+            heating_house_now = heating_enabled and telemetry.house_pump_active
             if heating_boiler_now and heating_house_now:
                 return "heating_and_boiler"
             if heating_boiler_now:
@@ -419,7 +412,10 @@ class TngAirStatusFlagsSensor(TngAirEntity, SensorEntity):
             "heat_byte": f"0x{telemetry.heat_byte:02X}",
             "boiler_byte": f"0x{telemetry.boiler_byte:02X}",
             "header_b1_b6": telemetry.header_bytes.hex(),
+            "primary_pump_active": telemetry.primary_pump_active,
+            "house_pump_active": telemetry.house_pump_active,
             "three_way_valve_boiler": telemetry.three_way_valve_boiler,
+            "defrost_active": telemetry.defrost_active,
         }
 
 
@@ -525,11 +521,17 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
             "enabled": state.enabled,
             "baseline_boiler_temp": state.baseline_boiler_temp,
             "solar_active": state.solar_active,
+            "paused_boiler": state.paused_boiler_by_energy,
+            "paused_heating": state.paused_heating_by_energy,
             "hdo_configured": hdo_configured,
             "defer_enabled": cfg.defer_enabled,
             "defer_start_hour": cfg.defer_start_hour,
             "defer_fallback_hour": cfg.defer_fallback_hour,
             "eco_boiler_temp": cfg.eco_boiler_temp,
+            "midday_boiler_enabled": cfg.midday_boiler_enabled,
+            "vt_boiler_off": cfg.vt_boiler_off,
+            "vt_heating_pause": cfg.vt_heating_pause,
+            "vt_battery_bypass_soc": cfg.vt_battery_bypass_soc,
         }
         if decision is not None:
             attrs.update(
@@ -540,6 +542,8 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "pv_power_w": decision.pv_power_w,
                     "battery_soc": decision.battery_soc,
                     "is_high_tariff": decision.is_high_tariff,
+                    "battery_vt_bypass": decision.battery_vt_bypass,
+                    "vt_pause_blocked_reason": decision.vt_pause_blocked_reason,
                     "sunny_day_expected": decision.sunny_day_expected,
                 }
             )

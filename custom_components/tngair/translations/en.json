@@ -145,6 +145,7 @@
           "heating": "Heating",
           "boiler": "Heating boiler",
           "heating_and_boiler": "Heating + Boiler",
+          "defrost": "Defrosting",
           "vacation": "Vacation"
         }
       },
@@ -162,7 +163,9 @@
           "solar_surplus": "Solar surplus",
           "solar_deferral": "Waiting for sun",
           "high_tariff": "High tariff (setback)",
+          "vt_battery_bypass": "High tariff (from battery)",
           "pre_high_tariff": "Pre-heat before VT",
+          "midday_cop_boost": "Midday boiler boost (COP)",
           "paused_vacation": "Paused (Vacation)"
         }
       }
@@ -185,6 +188,12 @@
       },
       "three_way_valve_boiler": {
         "name": "3-way valve (boiler)"
+      },
+      "house_pump": {
+        "name": "House circulation pump"
+      },
+      "defrost_active": {
+        "name": "Defrosting"
       }
     },
     "climate": {
@@ -343,6 +352,7 @@
           "energy_grid_power_entity": "Grid power / export sensor (optional)",
           "energy_grid_export_positive": "Grid export is positive (+W = exporting to grid)",
           "energy_pv_power_entity": "PV production power sensor (optional)",
+          "energy_pv_use_production": "Start solar boost from PV production (before full battery)",
           "energy_battery_soc_entity": "PV battery SoC sensor (optional)",
           "energy_surplus_start_w": "Surplus power threshold to start solar boost",
           "energy_surplus_stop_w": "Import/deficit threshold to stop solar boost",
@@ -353,20 +363,35 @@
           "energy_defer_start_hour": "Evening boiler deferral start hour",
           "energy_defer_fallback_hour": "Morning fallback hour — latest restore to normal temp",
           "energy_eco_boiler_temp": "Eco minimum boiler temperature (deferral / VT)",
+          "energy_midday_boiler_enabled": "Prefer midday boiler top-up (highest COP)",
+          "energy_midday_start_hour": "Midday boiler top-up — start hour",
+          "energy_midday_end_hour": "Midday boiler top-up — end hour",
+          "energy_midday_boiler_boost": "Midday boiler target boost (+°C)",
           "energy_hdo_entity": "HDO binary sensor in HA (ON = low tariff NT, optional)",
           "energy_hdo_vt_schedule": "High-tariff (VT) windows — e.g. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
           "energy_vt_heating_offset": "Heating water setback during high tariff (−°C)",
           "energy_pre_vt_boost": "Pre-heat boost 1h before high tariff (+°C)",
-          "energy_vt_defer_boiler": "Lower boiler target to eco minimum during high tariff"
+          "energy_vt_defer_boiler": "Lower boiler target to eco minimum during high tariff",
+          "energy_vt_boiler_off": "Turn off boiler heating during high tariff (VT)",
+          "energy_vt_boiler_min_temp": "VT boiler safety floor — minimum tank temperature",
+          "energy_vt_heating_pause": "Pause house heating during high tariff (VT)",
+          "energy_vt_pause_min_outdoor_temp": "VT heating pause guard — minimum outdoor temperature",
+          "energy_vt_pause_max_room_drop": "VT heating pause guard — max room temperature drop",
+          "energy_vt_battery_bypass_soc": "Battery VT bypass — skip VT limits above this SoC (0 = off)"
         },
         "data_description": {
           "energy_grid_power_entity": "Recommended (measures true export). Default sign convention is negative = exporting to grid (GoodWe/SEMS, Solax, Fronius).",
-          "energy_pv_power_entity": "Fallback input when no grid meter sensor is available (compares total PV output).",
+          "energy_pv_power_entity": "Fallback input when no grid meter sensor is available, or trigger source while charging the battery.",
+          "energy_pv_use_production": "Hybrid inverters (GoodWe, etc.) hold grid export near 0 W while charging the battery. Triggers solar boost from PV power once battery SoC >= minimum.",
           "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level.",
           "energy_defer_enabled": "Uses the weather entity from Adaptive equitherm settings. Lowers boiler target to eco minimum when tomorrow is forecasted sunny.",
           "energy_defer_fallback_hour": "Automatically restores normal boiler temperature if PV surplus has not started by this hour.",
+          "energy_midday_boiler_enabled": "Temporarily raises the boiler target during warmest midday NT hours so DHW heats at peak outdoor COP instead of frosty night.",
           "energy_hdo_entity": "When set, takes priority over the manual VT schedule below.",
-          "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO."
+          "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO.",
+          "energy_vt_boiler_off": "Turns DHW heating completely OFF during high tariff and automatically restores it afterward (unless tank temp drops below safety floor).",
+          "energy_vt_heating_pause": "Turns house heating OFF during short VT windows (e.g. 1 h) and restores it afterward. Works best together with Pre-heat boost.",
+          "energy_vt_battery_bypass_soc": "When home battery SoC is at or above this threshold, high-tariff restrictions are bypassed (battery supplies the heat pump)."
         }
       },
       "cloud": {

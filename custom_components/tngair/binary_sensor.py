@@ -81,6 +81,12 @@ async def async_setup_entry(
                 new_entities.append(
                     TngAirThreeWayValveBinarySensor(coordinator, hp_hash)
                 )
+                new_entities.append(
+                    TngAirHousePumpBinarySensor(coordinator, hp_hash)
+                )
+                new_entities.append(
+                    TngAirDefrostBinarySensor(coordinator, hp_hash)
+                )
 
         if new_entities:
             async_add_entities(new_entities)
@@ -189,8 +195,11 @@ class TngAirCompressorRunningBinarySensor(TngAirEntity, BinarySensorEntity):
         return {
             "compressor_frequency": telemetry.compressor_freq_hz,
             "compressor_raw": telemetry.compressor_freq,
+            "primary_pump_active": telemetry.primary_pump_active,
+            "house_pump_active": telemetry.house_pump_active,
             "boiler_demand": telemetry.boiler_demand,
             "three_way_valve_boiler": telemetry.three_way_valve_boiler,
+            "defrost_active": telemetry.defrost_active,
         }
 
 
@@ -228,4 +237,82 @@ class TngAirThreeWayValveBinarySensor(TngAirEntity, BinarySensorEntity):
         return {
             "position": "boiler" if telemetry.three_way_valve_boiler else "heating",
             "status_byte": f"0x{telemetry.status_byte:02X}",
+        }
+
+
+class TngAirHousePumpBinarySensor(TngAirEntity, BinarySensorEntity):
+    """True when the house heating circulation pump / thermostat demand bit is ON."""
+
+    _attr_translation_key = "house_pump"
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_icon = "mdi:pump"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the house circulation pump binary sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_house_pump"
+
+    @property
+    def is_on(self) -> bool | None:
+        """True when ``plain[3]`` bit1 (0x02) indicates active house circulation."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        return telemetry.house_pump_active if telemetry else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose primary pump flag and raw status byte."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        if telemetry is None:
+            return {}
+        return {
+            "primary_pump_active": telemetry.primary_pump_active,
+            "status_byte": f"0x{telemetry.status_byte:02X}",
+        }
+
+
+class TngAirDefrostBinarySensor(TngAirEntity, BinarySensorEntity):
+    """True during reverse-cycle outdoor defrost (high Hz with op_temp_4 < op_temp_1)."""
+
+    _attr_translation_key = "defrost_active"
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_icon = "mdi:snowflake-melt"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the outdoor unit defrost binary sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_defrost_active"
+
+    @property
+    def is_on(self) -> bool | None:
+        """True when telemetry matches the reverse-cycle defrost thermal signature."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        return telemetry.defrost_active if telemetry else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the temperatures and compressor Hz used to detect defrost."""
+        telemetry = (
+            self.coordinator.data.local_telemetry.get(self._hp_hash)
+            if self.coordinator.data
+            else None
+        )
+        if telemetry is None:
+            return {}
+        return {
+            "compressor_frequency": telemetry.compressor_freq_hz,
+            "op_temp_1": telemetry.op_temp_1,
+            "op_temp_4": telemetry.op_temp_4,
+            "air_temperature": telemetry.air_temperature,
         }

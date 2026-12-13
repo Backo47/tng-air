@@ -74,15 +74,26 @@ from .const import (
     CONF_ENERGY_GRID_POWER_ENTITY,
     CONF_ENERGY_HDO_ENTITY,
     CONF_ENERGY_HDO_VT_SCHEDULE,
+    CONF_ENERGY_MIDDAY_BOILER_BOOST,
+    CONF_ENERGY_MIDDAY_BOILER_ENABLED,
+    CONF_ENERGY_MIDDAY_END_HOUR,
+    CONF_ENERGY_MIDDAY_START_HOUR,
     CONF_ENERGY_MIN_BATTERY_SOC,
     CONF_ENERGY_PRE_VT_BOOST,
     CONF_ENERGY_PV_POWER_ENTITY,
+    CONF_ENERGY_PV_USE_PRODUCTION,
     CONF_ENERGY_SOLAR_BOILER_TEMP,
     CONF_ENERGY_SOLAR_HEATING_BOOST,
     CONF_ENERGY_SURPLUS_START_W,
     CONF_ENERGY_SURPLUS_STOP_W,
+    CONF_ENERGY_VT_BATTERY_BYPASS_SOC,
+    CONF_ENERGY_VT_BOILER_MIN_TEMP,
+    CONF_ENERGY_VT_BOILER_OFF,
     CONF_ENERGY_VT_DEFER_BOILER,
     CONF_ENERGY_VT_HEATING_OFFSET,
+    CONF_ENERGY_VT_HEATING_PAUSE,
+    CONF_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
+    CONF_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
     CONF_LOCAL_HOST,
     CONF_LOCAL_PORT,
     CONF_PASSWORD,
@@ -101,14 +112,25 @@ from .const import (
     DEFAULT_ENERGY_ECO_BOILER_TEMP,
     DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
     DEFAULT_ENERGY_HDO_VT_SCHEDULE,
+    DEFAULT_ENERGY_MIDDAY_BOILER_BOOST,
+    DEFAULT_ENERGY_MIDDAY_BOILER_ENABLED,
+    DEFAULT_ENERGY_MIDDAY_END_HOUR,
+    DEFAULT_ENERGY_MIDDAY_START_HOUR,
     DEFAULT_ENERGY_MIN_BATTERY_SOC,
     DEFAULT_ENERGY_PRE_VT_BOOST,
+    DEFAULT_ENERGY_PV_USE_PRODUCTION,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
     DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
     DEFAULT_ENERGY_SURPLUS_START_W,
     DEFAULT_ENERGY_SURPLUS_STOP_W,
+    DEFAULT_ENERGY_VT_BATTERY_BYPASS_SOC,
+    DEFAULT_ENERGY_VT_BOILER_MIN_TEMP,
+    DEFAULT_ENERGY_VT_BOILER_OFF,
     DEFAULT_ENERGY_VT_DEFER_BOILER,
     DEFAULT_ENERGY_VT_HEATING_OFFSET,
+    DEFAULT_ENERGY_VT_HEATING_PAUSE,
+    DEFAULT_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
+    DEFAULT_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
     DEFAULT_LOCAL_HOST,
     DEFAULT_LOCAL_PORT,
     DEFAULT_POOL_TEMP,
@@ -1106,6 +1128,15 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             self._sync_energy_baseline_from_manual_edit(
                 hp_hash, int(round(float(overrides["boiler_temp"])))
             )
+        if not from_adaptive and (
+            overrides.get("boiler_on") is not None
+            or overrides.get("heating_on") is not None
+        ):
+            self._sync_energy_switches_from_manual_edit(
+                hp_hash,
+                boiler_on=overrides.get("boiler_on"),
+                heating_on=overrides.get("heating_on"),
+            )
 
         if self.uses_local_writes:
             async with self._lock_for(hp_hash):
@@ -1870,6 +1901,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 heating_on=heating_on,
                 vacation_active=self.get_vacation_state(hp_hash).active,
                 boiler_heating_now=boiler_heating_now,
+                defrost_active=bool(telemetry.defrost_active) if telemetry is not None else False,
                 room_temp=room_temp,
                 target_room_temp=target_room,
                 outdoor_temp=outdoor_temp,
@@ -1963,6 +1995,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     CONF_ENERGY_MIN_BATTERY_SOC, DEFAULT_ENERGY_MIN_BATTERY_SOC
                 )
             ),
+            pv_use_production=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_PV_USE_PRODUCTION, DEFAULT_ENERGY_PV_USE_PRODUCTION
+                )
+            ),
             solar_boiler_temp=int(
                 self._opt_or_data(
                     CONF_ENERGY_SOLAR_BOILER_TEMP, DEFAULT_ENERGY_SOLAR_BOILER_TEMP
@@ -1993,6 +2030,27 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     CONF_ENERGY_ECO_BOILER_TEMP, DEFAULT_ENERGY_ECO_BOILER_TEMP
                 )
             ),
+            midday_boiler_enabled=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_MIDDAY_BOILER_ENABLED,
+                    DEFAULT_ENERGY_MIDDAY_BOILER_ENABLED,
+                )
+            ),
+            midday_start_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_MIDDAY_START_HOUR, DEFAULT_ENERGY_MIDDAY_START_HOUR
+                )
+            ),
+            midday_end_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_MIDDAY_END_HOUR, DEFAULT_ENERGY_MIDDAY_END_HOUR
+                )
+            ),
+            midday_boiler_boost=int(
+                self._opt_or_data(
+                    CONF_ENERGY_MIDDAY_BOILER_BOOST, DEFAULT_ENERGY_MIDDAY_BOILER_BOOST
+                )
+            ),
             hdo_entity=self._opt_or_data(CONF_ENERGY_HDO_ENTITY, None) or None,
             hdo_vt_schedule=str(
                 self._opt_or_data(
@@ -2011,6 +2069,39 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             vt_defer_boiler=bool(
                 self._opt_or_data(
                     CONF_ENERGY_VT_DEFER_BOILER, DEFAULT_ENERGY_VT_DEFER_BOILER
+                )
+            ),
+            vt_boiler_off=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_BOILER_OFF, DEFAULT_ENERGY_VT_BOILER_OFF
+                )
+            ),
+            vt_boiler_min_temp=float(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_BOILER_MIN_TEMP, DEFAULT_ENERGY_VT_BOILER_MIN_TEMP
+                )
+            ),
+            vt_heating_pause=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_HEATING_PAUSE, DEFAULT_ENERGY_VT_HEATING_PAUSE
+                )
+            ),
+            vt_pause_min_outdoor_temp=float(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+                    DEFAULT_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+                )
+            ),
+            vt_pause_max_room_drop=float(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
+                    DEFAULT_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
+                )
+            ),
+            vt_battery_bypass_soc=int(
+                self._opt_or_data(
+                    CONF_ENERGY_VT_BATTERY_BYPASS_SOC,
+                    DEFAULT_ENERGY_VT_BATTERY_BYPASS_SOC,
                 )
             ),
         )
@@ -2055,6 +2146,29 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             hp_hash,
             boiler_temp,
         )
+
+    def _sync_energy_switches_from_manual_edit(
+        self,
+        hp_hash: str,
+        *,
+        boiler_on: bool | None = None,
+        heating_on: bool | None = None,
+    ) -> None:
+        """Respect manual boiler_on / heating_on toggles by clearing energy pause flags."""
+        state = self._energy.get(hp_hash)
+        if state is None or not state.enabled:
+            return
+        changed = False
+        if boiler_on is not None:
+            state.baseline_boiler_on = bool(boiler_on)
+            state.paused_boiler_by_energy = False
+            changed = True
+        if heating_on is not None:
+            state.baseline_heating_on = bool(heating_on)
+            state.paused_heating_by_energy = False
+            changed = True
+        if changed:
+            self.hass.async_create_task(self._async_save_energy_state())
 
     def _read_ha_power_w(self, entity_id: str | None) -> float | None:
         """Read a HA power sensor and normalize kW/MW to Watts."""
@@ -2196,9 +2310,15 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 return
             basic = self.data.basic_settings.get(hp_hash) if self.data else None
             if enable:
-                if basic is not None and basic.boiler_temp is not None:
-                    state.baseline_boiler_temp = int(round(basic.boiler_temp))
+                if basic is not None:
+                    if basic.boiler_temp is not None:
+                        state.baseline_boiler_temp = int(round(basic.boiler_temp))
+                    state.baseline_boiler_on = bool(basic.boiler_on)
+                    state.baseline_heating_on = bool(basic.heating_on)
                 state.enabled = True
+                state.paused_boiler_by_energy = False
+                state.paused_heating_by_energy = False
+                state.vt_bypass_active = False
                 state.last_boiler_write_ts = None
                 await self._async_save_energy_state()
                 _LOGGER.info(
@@ -2208,31 +2328,54 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 )
             else:
                 baseline_boiler = state.baseline_boiler_temp
-                state.enabled = False
-                state.solar_active = False
-                state.surplus_since_ts = None
-                state.deficit_since_ts = None
-                await self._async_save_energy_state()
-                _LOGGER.info(
-                    "Disabled FVE/HDO optimization for %s (restoring boiler=%s °C)",
-                    hp_hash,
-                    baseline_boiler,
-                )
+                restore_overrides: dict[str, Any] = {}
                 if (
                     baseline_boiler is not None
                     and basic is not None
                     and basic.boiler_temp is not None
                     and int(round(basic.boiler_temp)) != baseline_boiler
                 ):
+                    restore_overrides["boiler_temp"] = baseline_boiler
+                if state.paused_boiler_by_energy:
+                    restore_b = (
+                        state.baseline_boiler_on
+                        if state.baseline_boiler_on is not None
+                        else True
+                    )
+                    if basic is None or basic.boiler_on != restore_b:
+                        restore_overrides["boiler_on"] = restore_b
+                if state.paused_heating_by_energy:
+                    restore_h = (
+                        state.baseline_heating_on
+                        if state.baseline_heating_on is not None
+                        else True
+                    )
+                    if basic is None or basic.heating_on != restore_h:
+                        restore_overrides["heating_on"] = restore_h
+
+                state.enabled = False
+                state.solar_active = False
+                state.vt_bypass_active = False
+                state.paused_boiler_by_energy = False
+                state.paused_heating_by_energy = False
+                state.surplus_since_ts = None
+                state.deficit_since_ts = None
+                await self._async_save_energy_state()
+                _LOGGER.info(
+                    "Disabled FVE/HDO optimization for %s (restoring=%s)",
+                    hp_hash,
+                    restore_overrides or "none",
+                )
+                if restore_overrides:
                     try:
                         await self.async_update_basic_settings(
                             hp_hash,
                             from_adaptive=True,
-                            boiler_temp=baseline_boiler,
+                            **restore_overrides,
                         )
                     except HomeAssistantError as err:
                         _LOGGER.warning(
-                            "Could not restore baseline boiler temp for %s: %s",
+                            "Could not restore FVE/HDO baseline settings for %s: %s",
                             hp_hash,
                             err,
                         )
@@ -2276,18 +2419,53 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             )
 
             boiler_on = bool(basic.boiler_on) if basic is not None else snap.boiler_on
+            heating_on = (
+                bool(basic.heating_on) if basic is not None else snap.heating_on
+            )
             cur_boiler_set = (
                 int(round(basic.boiler_temp))
                 if basic is not None and basic.boiler_temp is not None
                 else None
             )
-            prev_solar = state.solar_active
+            tid = snap.raw.get("ThermostatId")
+            thermostat = data.thermostats.get(tid) if tid else None
+            adaptive_cfg = self.get_adaptive_config()
+            ext_outdoor = self._read_ha_float(adaptive_cfg.outdoor_temp_entity)
+            outdoor_temp = (
+                ext_outdoor if ext_outdoor is not None else snap.air_temperature
+            )
+            ext_room = self._read_ha_float(adaptive_cfg.room_temp_entity)
+            room_temp = (
+                ext_room
+                if ext_room is not None
+                else (
+                    thermostat.current_temperature
+                    if thermostat is not None
+                    else snap.room_temperature
+                )
+            )
+            target_room = (
+                thermostat.active_target_temperature(now_local)
+                if thermostat is not None
+                else None
+            )
+
+            prev_sig = (
+                state.solar_active,
+                state.paused_boiler_by_energy,
+                state.paused_heating_by_energy,
+            )
             inputs = EnergyInputs(
                 now_ts=time.time(),
                 now_local=now_local,
                 vacation_active=self.get_vacation_state(hp_hash).active,
                 boiler_on=boiler_on,
                 current_boiler_temp=cur_boiler_set,
+                heating_on=heating_on,
+                boiler_temperature=snap.current_boiler_temp,
+                outdoor_temp=outdoor_temp,
+                room_temp=room_temp,
+                target_room_temp=target_room,
                 pv_power_w=pv_w,
                 grid_power_w=grid_w,
                 battery_soc=bat_soc,
@@ -2297,33 +2475,58 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             decision = evaluate_energy(state, config, inputs)
             self._energy_decisions[hp_hash] = decision
 
-            wrote = False
+            write_overrides: dict[str, Any] = {}
             if decision.should_write_boiler and decision.target_boiler_temp is not None:
+                write_overrides["boiler_temp"] = decision.target_boiler_temp
+            if (
+                decision.should_write_boiler_on
+                and decision.target_boiler_on is not None
+            ):
+                write_overrides["boiler_on"] = decision.target_boiler_on
+            if (
+                decision.should_write_heating_on
+                and decision.target_heating_on is not None
+            ):
+                write_overrides["heating_on"] = decision.target_heating_on
+
+            wrote = False
+            if write_overrides:
                 try:
                     await self.async_update_basic_settings(
                         hp_hash,
                         from_adaptive=True,
-                        boiler_temp=decision.target_boiler_temp,
+                        **write_overrides,
                     )
-                    state.last_boiler_write_ts = inputs.now_ts
+                    if "boiler_temp" in write_overrides:
+                        state.last_boiler_write_ts = inputs.now_ts
+                    if write_overrides.get("boiler_on") is True:
+                        state.paused_boiler_by_energy = False
+                    if write_overrides.get("heating_on") is True:
+                        state.paused_heating_by_energy = False
                     wrote = True
                     _LOGGER.info(
-                        "FVE/HDO %s (%s): boiler_temp -> %s °C (heating_offset=%+.1f °C, export=%s W, bat=%s%%, VT=%s, sunny=%s)",
+                        "FVE/HDO %s (%s): applied %s (heating_offset=%+.1f °C, export=%s W, bat=%s%%, VT=%s, bypass=%s, sunny=%s)",
                         hp_hash,
                         decision.mode,
-                        decision.target_boiler_temp,
+                        write_overrides,
                         decision.heating_offset,
                         decision.grid_export_w,
                         decision.battery_soc,
                         decision.is_high_tariff,
+                        decision.battery_vt_bypass,
                         decision.sunny_day_expected,
                     )
                 except HomeAssistantError as err:
                     _LOGGER.debug(
-                        "FVE/HDO boiler write deferred for %s: %s", hp_hash, err
+                        "FVE/HDO write deferred for %s: %s", hp_hash, err
                     )
 
-            if wrote or state.solar_active != prev_solar:
+            cur_sig = (
+                state.solar_active,
+                state.paused_boiler_by_energy,
+                state.paused_heating_by_energy,
+            )
+            if wrote or cur_sig != prev_sig:
                 await self._async_save_energy_state()
 
         self.async_update_listeners()

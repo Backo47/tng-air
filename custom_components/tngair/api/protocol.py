@@ -42,7 +42,12 @@ BOILER_BIT_ON = 0x01
 BOILER_BIT_SENSOR = 0x02
 BOILER_BIT_BOOST = 0x04
 
-# plain[3] status/relay bits (HE1100Si: 0x0B idle/heating -> 0x1F active DHW boiler cycle).
+# plain[3] status/relay bits (verified on HE1100Si across 0x08/0x09/0x0A/0x0B/0x1D/0x1F):
+#   bit0 (0x01): primary heat-pump circuit / circulation pump active
+#   bit1 (0x02): house heating circulation pump / room thermostat demand active
+#   bit2+bit4 (0x14): 3-way valve switched to DHW boiler (0x1D / 0x1F)
+STATUS_BIT_PRIMARY_PUMP = 0x01
+STATUS_BIT_HOUSE_PUMP = 0x02
 STATUS_BITS_BOILER_VALVE = 0x14  # bit2 (0x04) + bit4 (0x10)
 
 HANDSHAKE_IDLE = 0
@@ -207,9 +212,34 @@ class LocalTelemetry:
         return self.compressor_freq * 2
 
     @property
+    def primary_pump_active(self) -> bool:
+        """True when the primary heat-pump circuit is active (plain[3] bit0)."""
+        return bool(self.status_byte & STATUS_BIT_PRIMARY_PUMP)
+
+    @property
+    def house_pump_active(self) -> bool:
+        """True when the house heating circulation pump is active (plain[3] bit1)."""
+        return bool(self.status_byte & STATUS_BIT_HOUSE_PUMP)
+
+    @property
     def three_way_valve_boiler(self) -> bool:
         """True when the 3-way valve is switched to the DHW boiler (plain[3] & 0x14 == 0x14)."""
         return (self.status_byte & STATUS_BITS_BOILER_VALVE) == STATUS_BITS_BOILER_VALVE
+
+    @property
+    def defrost_active(self) -> bool:
+        """True during reverse-cycle outdoor unit defrost.
+
+        The outdoor inverter PCB runs defrost autonomously without flipping a
+        dedicated indoor status bit; during reverse cycle the compressor runs
+        while hot-gas/condenser temp (op_temp_4) drops below outlet water
+        (op_temp_1) — impossible during normal heating where op_temp_4 > op_temp_1.
+        """
+        if self.compressor_freq <= 0 or self.air_temperature > 8.0:
+            return False
+        if self.op_temp_4 < self.op_temp_1:
+            return True
+        return self.compressor_freq_hz >= 74 and self.op_temp_4 <= self.op_temp_1 + 0.5
 
     def to_snapshot(
         self,
