@@ -1885,7 +1885,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             heating_on = bool(basic.heating_on) if basic is not None else snap.heating_on
             boiler_on = bool(basic.boiler_on) if basic is not None else snap.boiler_on
             if telemetry is not None:
-                boiler_heating_now = telemetry.three_way_valve_boiler
+                boiler_heating_now = (
+                    telemetry.compressor_freq > 0 and telemetry.three_way_valve_boiler
+                )
             else:
                 boiler_heating_now = boiler_on and not heating_on
 

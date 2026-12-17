@@ -67,7 +67,12 @@ const I18N = {
     status_defrost: "❄ Odmrazování",
     status_idle: "Pohotovost",
     sch_aria: "Schéma tepelného čerpadla",
-    sch_outside: "VENKU",
+    sch_outside: "VENKOVNÍ",
+    sch_indoor: "VNITŘNÍ JEDNOTKA",
+    sch_refrigerant: "CHLADIVO",
+    sch_water_out: "Výstup: {t}",
+    sch_water_ret: "Zpátečka: {t}",
+    sch_water_ret_dt: "Zpátečka: {t} · ΔT {dt}",
     sch_valve: "3-C VENTIL",
     sch_acc: "AKUMULACE",
     sch_house: "DŮM / TOPENÍ",
@@ -77,7 +82,7 @@ const I18N = {
     sch_water_target: "Cíl vody",
     sch_comp_run: "Kompresor: {f}",
     sch_comp_idle: "Kompresor stojí",
-    sch_defrost: "❄ Odmrazování ({f})",
+    sch_defrost: "❄ Odmraz. ({f})",
     room: "Místnost",
     target: "Cíl",
     toggle_heating: "Zapnout/vypnout topení",
@@ -208,7 +213,12 @@ const I18N = {
     status_defrost: "❄ Defrosting",
     status_idle: "Idle",
     sch_aria: "Heat pump schematic",
-    sch_outside: "OUTSIDE",
+    sch_outside: "OUTDOOR",
+    sch_indoor: "INDOOR UNIT",
+    sch_refrigerant: "REFRIGERANT",
+    sch_water_out: "Outlet: {t}",
+    sch_water_ret: "Return: {t}",
+    sch_water_ret_dt: "Return: {t} · ΔT {dt}",
     sch_valve: "3-WAY VALVE",
     sch_acc: "ACCUMULATION",
     sch_house: "HOUSE / HEATING",
@@ -648,6 +658,10 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "heating_water_temperature" || /_(heating_water_temperature|teplota_topne_vody)$/.test(slug)) assign("water_temp");
         else if (tk === "boiler_temperature" || /_(boiler_temperature|teplota_bojleru)$/.test(slug)) assign("boiler_temp");
         else if (tk === "accumulation_temperature" || /_(accumulation_temperature|teplota_akumulace)$/.test(slug)) assign("acc_temp");
+        else if (tk === "op_temp_1" || /op_temp_1|provozni_teplota_1/.test(slug)) assign("op_temp_1");
+        else if (tk === "op_temp_2" || /op_temp_2|provozni_teplota_2/.test(slug)) assign("op_temp_2");
+        else if (tk === "op_temp_4" || /op_temp_4|provozni_teplota_4/.test(slug)) assign("op_temp_4");
+        else if (tk === "delta_t" || icon === "mdi:thermometer-lines" || /delta_t|teplotni_spad/.test(slug)) assign("delta_t");
         else if (tk === "compressor_frequency" || icon === "mdi:engine" || /compressor_frequency|frekvence_kompresoru/.test(slug)) assign("compressor_freq");
         else if (tk === "adaptive_water_offset" || icon === "mdi:tune-vertical" || /adaptive_water_offset|adaptivni_korekce/.test(slug)) assign("adaptive_offset");
         else if (tk === "energy_optimization_state" || icon === "mdi:solar-power" || /energy_optimization_state|stav_optimalizace_fve/.test(slug)) assign("energy_state");
@@ -1363,6 +1377,10 @@ class TngAirHeatPumpCard extends HTMLElement {
       roomTemp,
       targetTemp,
       waterTemp,
+      outletWaterTemp,
+      returnWaterTemp,
+      refrigerantTemp,
+      deltaT,
       waterSetpoint,
       eqTargetWater,
       boilerTemp,
@@ -1383,7 +1401,8 @@ class TngAirHeatPumpCard extends HTMLElement {
     const fanActive = hasCompressorInfo
       ? isCompressorRunning
       : heatingActive || boilerActive;
-    const boilerFlowActive = heatingBoilerNow && !defrostActive;
+    const boilerFlowActive =
+      (hasCompressorInfo ? isCompressorRunning : true) && heatingBoilerNow && !defrostActive;
     const accFlowActive = defrostActive
       ? false
       : hasCompressorInfo
@@ -1396,19 +1415,38 @@ class TngAirHeatPumpCard extends HTMLElement {
           (roomTemp === null || targetTemp === null || roomTemp < targetTemp + 0.1)
         : heatingActive;
 
-    const outdoorPipeStroke = defrostActive
+    const inactiveStroke = "var(--divider-color, #475569)";
+    const refrigerantStroke = defrostActive
       ? "#38bdf8"
       : fanActive
         ? "#22c55e"
-        : "var(--divider-color, #475569)";
-    const heatStroke = accFlowActive ? "#f97316" : "var(--divider-color, #475569)";
-    const houseStroke = houseFlowActive ? "#f97316" : "var(--divider-color, #475569)";
-    const boilerStroke = boilerFlowActive ? "#38bdf8" : "var(--divider-color, #475569)";
+        : inactiveStroke;
+    const indoorOutStroke = defrostActive
+      ? "#38bdf8"
+      : boilerFlowActive
+        ? "#38bdf8"
+        : accFlowActive
+          ? "#f97316"
+          : inactiveStroke;
+    const indoorBoxCls = defrostActive
+      ? "sch-defrost"
+      : boilerFlowActive
+        ? "sch-boiler-on"
+        : accFlowActive
+          ? "sch-heat-on"
+          : fanActive
+            ? "sch-active"
+            : "";
+    const heatStroke = accFlowActive ? "#f97316" : inactiveStroke;
+    const houseStroke = houseFlowActive ? "#f97316" : inactiveStroke;
+    const boilerStroke = boilerFlowActive ? "#38bdf8" : inactiveStroke;
+
     const effectiveTargetWater =
       eqTargetWater ?? interpolateCurve(airTemp, this._readLiveCurve());
     const accSubtitle = isEquitherm
       ? `${t(lang, "sch_eq_target")}: ${fmtTemp(effectiveTargetWater)}`
       : `${t(lang, "sch_water_target")}: ${fmtTemp(waterSetpoint ?? waterTemp, 0)}`;
+
     const compUnit = this._st("compressor_freq")?.attributes?.unit_of_measurement || "";
     const compText = compUnit ? `${compFreq ?? 1} ${compUnit}` : `${compFreq ?? 1}`;
     const compBadge = hasCompressorInfo
@@ -1419,50 +1457,88 @@ class TngAirHeatPumpCard extends HTMLElement {
           : t(lang, "sch_comp_idle")
       : "";
 
+    const indoorOutVal = outletWaterTemp ?? waterTemp;
+    const indoorSubtitle =
+      returnWaterTemp !== null && deltaT !== null
+        ? t(lang, "sch_water_ret_dt", {
+            t: fmtTemp(returnWaterTemp),
+            dt: `${deltaT.toFixed(1)} °C`,
+          })
+        : returnWaterTemp !== null
+          ? t(lang, "sch_water_ret", { t: fmtTemp(returnWaterTemp) })
+          : "";
+
+    const refFlowCls = defrostActive ? "flow-line-rev" : fanActive ? "flow-line" : "";
+    const indoorOutFlowCls = defrostActive
+      ? "flow-line-rev"
+      : boilerFlowActive || accFlowActive
+        ? "flow-line"
+        : "";
+    const refValCls = defrostActive
+      ? "sch-defrost-lbl"
+      : fanActive
+        ? "sch-comp-on"
+        : "";
+
     return `
       <div class="schematic-wrap">
-        <svg viewBox="0 0 460 172" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
-          <!-- Outdoor unit -->
-          <rect x="6" y="24" width="96" height="124" rx="12" class="sch-box ${defrostActive ? "sch-defrost" : fanActive ? "sch-active" : ""}" />
-          <circle cx="54" cy="60" r="20" class="sch-fan-ring" />
-          <g class="sch-fan ${fanActive ? "spinning" : ""} ${defrostActive ? "is-defrost" : ""}" style="transform-origin: 54px 60px">
-            <path d="M54 60 C48 46, 60 44, 54 60 C68 54, 70 66, 54 60 C60 74, 48 76, 54 60 C40 66, 38 54, 54 60 Z" fill="currentColor" />
+        <svg viewBox="0 0 460 228" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
+          <!-- Top-left: Outdoor unit -->
+          <rect x="6" y="8" width="152" height="78" rx="12" class="sch-box ${defrostActive ? "sch-defrost" : fanActive ? "sch-active" : ""}" />
+          <circle cx="32" cy="47" r="16" class="sch-fan-ring" />
+          <g class="sch-fan ${fanActive ? "spinning" : ""} ${defrostActive ? "is-defrost" : ""}" style="transform-origin: 32px 47px">
+            <path d="M32 47 C27 36, 37 34, 32 47 C43 42, 45 52, 32 47 C37 58, 27 60, 32 47 C21 52, 19 42, 32 47 Z" fill="currentColor" />
           </g>
-          <text x="54" y="96" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
-          <text x="54" y="114" class="sch-val">${fmtTemp(airTemp)}</text>
-          ${compBadge ? `<text x="54" y="134" class="sch-sub ${defrostActive ? "sch-defrost-lbl" : fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
+          <text x="104" y="26" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
+          <text x="104" y="48" class="sch-val-lg">${fmtTemp(airTemp)}</text>
+          ${compBadge ? `<text x="104" y="68" class="sch-sub ${defrostActive ? "sch-defrost-lbl" : fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
 
-          <!-- Pipe Outdoor -> 3-way valve -->
-          <line x1="102" y1="86" x2="128" y2="86" stroke="${outdoorPipeStroke}" stroke-width="3" class="${fanActive ? "flow-line" : ""}" />
+          <!-- Refrigerant pipe: Outdoor -> Indoor -->
+          <line x1="158" y1="47" x2="248" y2="47" stroke="${refrigerantStroke}" stroke-width="3" class="${refFlowCls}" />
+          <text x="203" y="34" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_refrigerant"))}</text>
+          ${
+            refrigerantTemp !== null
+              ? `<text x="203" y="65" class="sch-pipe-val ${refValCls}">${fmtTemp(refrigerantTemp)}</text>`
+              : ""
+          }
+
+          <!-- Top-right: Indoor unit (heat exchanger) -->
+          <rect x="248" y="8" width="206" height="78" rx="12" class="sch-box ${indoorBoxCls}" />
+          <text x="351" y="26" class="sch-lbl">${escapeHtml(t(lang, "sch_indoor"))}</text>
+          <text x="351" y="48" class="sch-val">${escapeHtml(t(lang, "sch_water_out", { t: fmtTemp(indoorOutVal) }))}</text>
+          ${indoorSubtitle ? `<text x="351" y="68" class="sch-sub">${escapeHtml(indoorSubtitle)}</text>` : ""}
+
+          <!-- Water pipe: Indoor unit -> 3-way valve -->
+          <path d="M286 86 L286 97 L151 97 L151 106" fill="none" stroke="${indoorOutStroke}" stroke-width="3" class="${indoorOutFlowCls}" />
 
           <!-- 3-way valve -->
-          <circle cx="146" cy="86" r="18" class="sch-box sch-valve" />
-          <path d="M134 86 L146 86" stroke="${outdoorPipeStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <path d="M146 86 L146 74" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <path d="M146 86 L146 98" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <circle cx="146" cy="86" r="3" fill="var(--primary-text-color, #e2e8f0)" />
-          <text x="146" y="117" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
+          <circle cx="151" cy="120" r="14" class="sch-box sch-valve" />
+          <path d="M151 108 L151 120" stroke="${indoorOutStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M151 120 L139 120" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M151 120 L163 120" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <circle cx="151" cy="120" r="2.8" fill="var(--primary-text-color, #e2e8f0)" />
+          <text x="151" y="144" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
 
-          <!-- Upper branch: 3-way valve -> Accumulation -->
-          <path d="M146 68 L146 46 L194 46" fill="none" stroke="${heatStroke}" stroke-width="3" class="${accFlowActive ? "flow-line" : ""}" />
-          <rect x="194" y="10" width="118" height="72" rx="12" class="sch-box ${accFlowActive ? "sch-heat-on" : ""}" />
-          <text x="253" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
-          <text x="253" y="50" class="sch-val-lg">${fmtTemp(accTemp)}</text>
-          <text x="253" y="69" class="sch-sub">${escapeHtml(accSubtitle)}</text>
+          <!-- Left branch: 3-way valve -> Boiler -->
+          <path d="M137 120 L71 120 L71 150" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerFlowActive ? "flow-line" : ""}" />
+          <rect x="6" y="150" width="130" height="72" rx="12" class="sch-box ${boilerFlowActive ? "sch-boiler-on" : ""}" />
+          <text x="71" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
+          <text x="71" y="190" class="sch-val-lg">${fmtTemp(boilerTemp)}</text>
+          <text x="71" y="209" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
 
-          <!-- Pipe Accumulation -> House / Heating -->
-          <line x1="312" y1="46" x2="342" y2="46" stroke="${houseStroke}" stroke-width="3" class="${houseFlowActive ? "flow-line" : ""}" />
-          <rect x="342" y="10" width="112" height="72" rx="12" class="sch-box ${houseFlowActive ? "sch-heat-on" : ""}" />
-          <text x="398" y="27" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
-          <text x="398" y="50" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
-          <text x="398" y="69" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
+          <!-- Right branch: 3-way valve -> Accumulation -->
+          <path d="M165 120 L231 120 L231 150" fill="none" stroke="${heatStroke}" stroke-width="3" class="${accFlowActive ? "flow-line" : ""}" />
+          <rect x="162" y="150" width="138" height="72" rx="12" class="sch-box ${accFlowActive ? "sch-heat-on" : ""}" />
+          <text x="231" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
+          <text x="231" y="190" class="sch-val-lg">${fmtTemp(accTemp)}</text>
+          <text x="231" y="209" class="sch-sub">${escapeHtml(accSubtitle)}</text>
 
-          <!-- Lower branch: 3-way valve -> Boiler -->
-          <path d="M146 104 L146 129 L194 129" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerFlowActive ? "flow-line" : ""}" />
-          <rect x="194" y="96" width="118" height="66" rx="12" class="sch-box ${boilerFlowActive ? "sch-boiler-on" : ""}" />
-          <text x="253" y="114" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
-          <text x="253" y="135" class="sch-val">${fmtTemp(boilerTemp)}</text>
-          <text x="253" y="152" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
+          <!-- Pipe: Accumulation -> House / Heating -->
+          <line x1="300" y1="186" x2="326" y2="186" stroke="${houseStroke}" stroke-width="3" class="${houseFlowActive ? "flow-line" : ""}" />
+          <rect x="326" y="150" width="128" height="72" rx="12" class="sch-box ${houseFlowActive ? "sch-heat-on" : ""}" />
+          <text x="390" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
+          <text x="390" y="190" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
+          <text x="390" y="209" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
         </svg>
       </div>
     `;
@@ -2018,6 +2094,14 @@ class TngAirHeatPumpCard extends HTMLElement {
     const roomTemp = numVal(this._st("room_temp")) ?? climate.attributes?.current_temperature ?? null;
     const targetTemp = climate.attributes?.temperature ?? null;
     const waterTemp = numVal(this._st("water_temp"));
+    const outletWaterTemp = numVal(this._st("op_temp_1")) ?? waterTemp;
+    const returnWaterTemp = numVal(this._st("op_temp_2"));
+    const refrigerantTemp = numVal(this._st("op_temp_4"));
+    const deltaT =
+      numVal(this._st("delta_t")) ??
+      (outletWaterTemp !== null && returnWaterTemp !== null
+        ? Number((outletWaterTemp - returnWaterTemp).toFixed(1))
+        : null);
     const boilerTemp = numVal(this._st("boiler_temp"));
     const accTemp = numVal(this._st("acc_temp"));
     const eqTargetWater = numVal(this._st("eq_target"));
@@ -2068,7 +2152,7 @@ class TngAirHeatPumpCard extends HTMLElement {
       : Boolean(compRunningBin?.attributes?.three_way_valve_boiler);
 
     const heatingBoilerNow = hasHardwareValve
-      ? hardwareValveBoiler
+      ? (hasCompressorInfo ? isCompressorRunning && hardwareValveBoiler : hardwareValveBoiler)
       : hasCompressorInfo
         ? isCompressorRunning &&
           boilerActive &&
@@ -2143,6 +2227,10 @@ class TngAirHeatPumpCard extends HTMLElement {
       roomTemp,
       targetTemp,
       waterTemp,
+      outletWaterTemp,
+      returnWaterTemp,
+      refrigerantTemp,
+      deltaT,
       waterSetpoint,
       eqTargetWater,
       boilerTemp,
@@ -2446,10 +2534,12 @@ class TngAirHeatPumpCard extends HTMLElement {
       .sch-fan.spinning { color: #22c55e; animation: spinFan 2.4s linear infinite; }
       .sch-fan.spinning.is-defrost { color: #38bdf8; }
       .flow-line { stroke-dasharray: 6 5; animation: flowDash 1s linear infinite; }
+      .flow-line-rev { stroke-dasharray: 6 5; animation: flowDashRev 1s linear infinite; }
       .sch-lbl { font-size: 9px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.04em; }
       .sch-val { font-size: 13px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
       .sch-val-lg { font-size: 16px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
       .sch-sub { font-size: 9.5px; fill: var(--secondary-text-color); text-anchor: middle; }
+      .sch-pipe-val { font-size: 11px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle; }
       .sch-valve { stroke: var(--divider-color, rgba(148, 163, 184, 0.45)); }
       .sch-valve-lbl { font-size: 7.5px; font-weight: 700; fill: var(--secondary-text-color); text-anchor: middle; letter-spacing: 0.03em; }
       .sch-comp-on { fill: #22c55e; font-weight: 600; }
@@ -2848,6 +2938,10 @@ class TngAirHeatPumpCard extends HTMLElement {
       @keyframes flowDash {
         from { stroke-dashoffset: 22; }
         to { stroke-dashoffset: 0; }
+      }
+      @keyframes flowDashRev {
+        from { stroke-dashoffset: 0; }
+        to { stroke-dashoffset: 22; }
       }
       @keyframes pulseOpacity {
         0%, 100% { opacity: 1; }

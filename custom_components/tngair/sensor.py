@@ -353,7 +353,7 @@ class TngAirOperatingStateSensor(TngAirEntity, SensorEntity):
             if telemetry.defrost_active:
                 return "defrost"
             comp_running = telemetry.compressor_freq > 0
-            heating_boiler_now = telemetry.three_way_valve_boiler
+            heating_boiler_now = comp_running and telemetry.three_way_valve_boiler
             heating_house_now = heating_enabled and telemetry.house_pump_active
             if heating_boiler_now and heating_house_now:
                 return "heating_and_boiler"
