@@ -159,6 +159,9 @@
       "status_flags": {
         "name": "Stavové bity čerpadla"
       },
+      "compressor_starts_24h": {
+        "name": "Starty kompresoru (24 h)"
+      },
       "adaptive_water_offset": {
         "name": "Adaptivní korekce ekvitermu"
       },
@@ -523,6 +526,9 @@
     },
     "pump_not_found": {
       "message": "Nepodařilo se najít cílové tepelné čerpadlo TnG-Air."
+    },
+    "no_learned_curve": {
+      "message": "Zatím není nasbíráno dostatek naučených dat pro kalibraci křivky (nebo křivka už odpovídá)."
     }
   }
 }

@@ -24,8 +24,12 @@ from .adaptive import (
     AdaptiveDecision,
     AdaptiveInputs,
     AdaptiveState,
+    compute_compressor_health_summary,
     evaluate_adaptive,
     normalize_curve,
+    recommend_calibrated_curve,
+    record_compressor_sample,
+    record_defrost_sample,
     shift_curve,
 )
 from .energy import (
@@ -41,7 +45,10 @@ from .energy import (
     evaluate_energy,
     format_minute_window,
     parse_time_windows,
+    record_live_boiler_heating,
     record_live_boiler_sample,
+    record_live_cooling_sample,
+    record_live_pv_sample,
 )
 from .api import (
     BasicSettings,
@@ -301,6 +308,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._adaptive_decisions: dict[str, AdaptiveDecision] = {}
         self._adaptive_locks: dict[str, asyncio.Lock] = {}
         self._forecast_cache: tuple[float, str, float | None] | None = None
+        self._hourly_forecast_cache: tuple[float, str, list[dict[str, Any]]] | None = None
 
         self._energy_store: Store[dict[str, dict[str, Any]]] = Store(
             hass, ENERGY_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.energy"
@@ -762,6 +770,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             )
         )
 
+        self._record_local_health(hp_hash, telemetry)
+
         if (
             self.get_adaptive_state(hp_hash).enabled
             or self.get_energy_state(hp_hash).enabled
@@ -769,6 +779,20 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             self.hass.async_create_task(self._async_evaluate_controllers(hp_hash))
 
         return encode_frame(rsp_plain, key_salt=key_salt), should_forward
+
+    def _record_local_health(self, hp_hash: str, telemetry: LocalTelemetry) -> None:
+        """Record defrost and compressor cycle health once per incoming local frame."""
+        now_ts = time.time()
+        ad_state = self.get_adaptive_state(hp_hash)
+        defrost_changed = record_defrost_sample(
+            ad_state, now_ts, bool(telemetry.defrost_active)
+        )
+        delta_t = round(telemetry.op_temp_1 - telemetry.op_temp_2, 1)
+        comp_changed = record_compressor_sample(
+            ad_state.compressor_health, now_ts, telemetry.compressor_freq_hz, delta_t
+        )
+        if defrost_changed or comp_changed:
+            self.hass.async_create_task(self._async_save_adaptive_state())
 
     # --- Cloud polling & auth ---------------------------------------------
 
@@ -1740,26 +1764,21 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
         return condition, humidity, wind_kmh
 
-    async def _async_get_forecast_delta(
-        self, weather_entity: str | None, current_outdoor_temp: float | None
-    ) -> float | None:
-        """Return predicted outdoor temp change over the next 3-6 hours (cached 30 min)."""
-        if not weather_entity or current_outdoor_temp is None:
-            return None
+    async def _async_get_hourly_forecast(
+        self, weather_entity: str | None
+    ) -> list[dict[str, Any]]:
+        """Fetch and cache hourly weather forecast items for 30 minutes."""
+        if not weather_entity:
+            return []
         now_mono = time.monotonic()
         if (
-            self._forecast_cache is not None
-            and self._forecast_cache[1] == weather_entity
-            and (now_mono - self._forecast_cache[0]) < _FORECAST_CACHE_TTL_S
+            self._hourly_forecast_cache is not None
+            and self._hourly_forecast_cache[1] == weather_entity
+            and (now_mono - self._hourly_forecast_cache[0]) < _FORECAST_CACHE_TTL_S
         ):
-            cached_avg = self._forecast_cache[2]
-            return (
-                round(cached_avg - current_outdoor_temp, 2)
-                if cached_avg is not None
-                else None
-            )
+            return self._hourly_forecast_cache[2]
 
-        avg_temp: float | None = None
+        items: list[dict[str, Any]] = []
         try:
             response = await self.hass.services.async_call(
                 "weather",
@@ -1768,45 +1787,96 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 blocking=True,
                 return_response=True,
             )
-            forecasts = (
+            raw = (
                 response.get(weather_entity, {}).get("forecast", [])
                 if isinstance(response, dict)
                 else []
             )
-            if isinstance(forecasts, list) and forecasts:
-                now_utc = dt_util.utcnow()
-                window_temps: list[float] = []
-                for item in forecasts:
-                    if not isinstance(item, dict):
-                        continue
-                    temp = item.get("temperature")
-                    if temp is None:
-                        continue
-                    dt_str = item.get("datetime")
-                    parsed = dt_util.parse_datetime(dt_str) if dt_str else None
-                    if parsed is not None:
-                        if parsed.tzinfo is None:
-                            parsed = parsed.replace(tzinfo=now_utc.tzinfo)
-                        ahead_h = (parsed - now_utc).total_seconds() / 3600.0
-                        if 2.0 <= ahead_h <= 6.5:
-                            window_temps.append(float(temp))
-                if not window_temps:
-                    # Fallback if datetimes are absent: use positional hourly entries 2..5.
-                    window_temps = [
-                        float(item["temperature"])
-                        for item in forecasts[2:6]
-                        if isinstance(item, dict) and item.get("temperature") is not None
-                    ]
-                if window_temps:
-                    avg_temp = sum(window_temps) / len(window_temps)
+            if isinstance(raw, list):
+                items = [item for item in raw if isinstance(item, dict)]
         except Exception as err:  # noqa: BLE001 - optional weather service
             _LOGGER.debug(
                 "Hourly weather forecast unavailable for %s: %s",
                 weather_entity,
                 err,
             )
+        self._hourly_forecast_cache = (now_mono, weather_entity, items)
+        return items
 
-        self._forecast_cache = (now_mono, weather_entity, avg_temp)
+    @staticmethod
+    def _extract_today_hourly_temps(
+        forecasts: list[dict[str, Any]], now_local: datetime
+    ) -> list[tuple[int, float]]:
+        """Extract ``(hour, temperature_c)`` pairs for the current local date."""
+        today = now_local.date()
+        out: list[tuple[int, float]] = []
+        for item in forecasts:
+            temp = item.get("temperature")
+            dt_str = item.get("datetime")
+            if temp is None or not dt_str:
+                continue
+            parsed = dt_util.parse_datetime(dt_str)
+            if parsed is None:
+                continue
+            loc = dt_util.as_local(parsed)
+            if loc.date() == today:
+                out.append((loc.hour, float(temp)))
+        return out
+
+    @staticmethod
+    def _extract_morning_sunny_ratio(
+        forecasts: list[dict[str, Any]], target_date: Any
+    ) -> float | None:
+        """Compute fraction of sunny/partlycloudy hours between 08:00 and 13:00."""
+        conds: list[str] = []
+        for item in forecasts:
+            dt_str = item.get("datetime")
+            if not dt_str:
+                continue
+            parsed = dt_util.parse_datetime(dt_str)
+            if parsed is None:
+                continue
+            loc = dt_util.as_local(parsed)
+            if loc.date() == target_date and 8 <= loc.hour <= 13:
+                cond = str(item.get("condition") or "").strip().lower()
+                if cond:
+                    conds.append(cond)
+        if not conds:
+            return None
+        sunny_hrs = sum(1 for c in conds if c in SUNNY_FORECAST_CONDITIONS)
+        return round(sunny_hrs / len(conds), 3)
+
+    async def _async_get_forecast_delta(
+        self, weather_entity: str | None, current_outdoor_temp: float | None
+    ) -> float | None:
+        """Return predicted outdoor temp change over the next 3-6 hours (cached 30 min)."""
+        if not weather_entity or current_outdoor_temp is None:
+            return None
+        forecasts = await self._async_get_hourly_forecast(weather_entity)
+        avg_temp: float | None = None
+        if forecasts:
+            now_utc = dt_util.utcnow()
+            window_temps: list[float] = []
+            for item in forecasts:
+                temp = item.get("temperature")
+                if temp is None:
+                    continue
+                dt_str = item.get("datetime")
+                parsed = dt_util.parse_datetime(dt_str) if dt_str else None
+                if parsed is not None:
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=now_utc.tzinfo)
+                    ahead_h = (parsed - now_utc).total_seconds() / 3600.0
+                    if 2.0 <= ahead_h <= 6.5:
+                        window_temps.append(float(temp))
+            if not window_temps:
+                window_temps = [
+                    float(item["temperature"])
+                    for item in forecasts[2:6]
+                    if item.get("temperature") is not None
+                ]
+            if window_temps:
+                avg_temp = sum(window_temps) / len(window_temps)
         if avg_temp is None:
             return None
         return round(avg_temp - current_outdoor_temp, 2)
@@ -1902,6 +1972,47 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         for target in targets:
             await self._async_evaluate_adaptive(target)
 
+    async def async_apply_learned_curve(self, hp_hash: str) -> dict[str, int]:
+        """Write the auto-calibrated curve into the pump and reset learned offsets."""
+        cfg = self.get_adaptive_config()
+        async with self._adaptive_lock_for(hp_hash):
+            state = self.get_adaptive_state(hp_hash)
+            rec = recommend_calibrated_curve(
+                state.baseline_curve,
+                state.learned_buckets,
+                min_water_temp=cfg.min_water_temp,
+                max_water_temp=cfg.max_water_temp,
+            )
+            if rec is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="no_learned_curve",
+                )
+            await self.async_update_basic_settings(
+                hp_hash,
+                from_adaptive=True,
+                heating_mode=HEATING_MODE_EQUITHERM,
+                equit_curve=EQUIT_CURVE_CUSTOM,
+                equitherm_p20=rec["P20"],
+                equitherm_p10=rec["P10"],
+                equitherm_p0=rec["P0"],
+                equitherm_m10=rec["M10"],
+                equitherm_m20=rec["M20"],
+            )
+            state.baseline_curve = dict(rec)
+            state.reset_learning()
+            state.last_applied_offset = 0
+            state.last_energy_offset = 0.0
+            state.last_write_ts = time.time()
+            await self._async_save_adaptive_state()
+            _LOGGER.info(
+                "Applied auto-calibrated equitherm curve for %s: %s",
+                hp_hash,
+                rec,
+            )
+        await self._async_evaluate_adaptive(hp_hash)
+        return rec
+
     async def _async_evaluate_adaptive(
         self, hp_hash: str, *, data_override: TngAirData | None = None
     ) -> None:
@@ -1973,13 +2084,20 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 else 0.0
             )
 
+            now_ts = time.time()
+            health_summary = compute_compressor_health_summary(
+                state.compressor_health, now_ts
+            )
             inputs = AdaptiveInputs(
-                now_ts=time.time(),
+                now_ts=now_ts,
                 heating_on=heating_on,
                 vacation_active=self.get_vacation_state(hp_hash).active,
                 boiler_heating_now=boiler_heating_now,
                 defrost_active=bool(telemetry.defrost_active) if telemetry is not None else False,
                 heating_boost=bool(basic.heating_boost) if basic is not None else False,
+                telemetry_available=(telemetry is not None),
+                local_uptime_min=(telemetry.uptime_minutes if telemetry is not None else None),
+                short_cycling=bool(health_summary["short_cycling_detected"]),
                 room_temp=room_temp,
                 target_room_temp=target_room,
                 outdoor_temp=outdoor_temp,
@@ -2713,6 +2831,57 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 dhw_profile_changed = record_live_boiler_sample(
                     state, now_ts, now_local, float(snap.current_boiler_temp)
                 )
+            telemetry = data.local_telemetry.get(hp_hash)
+            if telemetry is not None:
+                boiler_heating_now = (
+                    telemetry.compressor_freq > 0 and telemetry.three_way_valve_boiler
+                )
+            else:
+                boiler_heating_now = boiler_on and not heating_on
+            dhw_profile_changed = (
+                record_live_boiler_heating(
+                    state,
+                    now_ts,
+                    boiler_heating_now,
+                    snap.current_boiler_temp,
+                    outdoor_temp,
+                )
+                or dhw_profile_changed
+            )
+            dhw_profile_changed = (
+                record_live_pv_sample(state, now_local, pv_w)
+                or dhw_profile_changed
+            )
+            dhw_profile_changed = (
+                record_live_cooling_sample(
+                    state, now_ts, heating_on, room_temp, outdoor_temp
+                )
+                or dhw_profile_changed
+            )
+
+            today_hourly_temps: list[tuple[int, float]] | None = None
+            morning_sunny_ratio: float | None = None
+            if state.enabled and config.weather_entity and (
+                config.midday_boiler_enabled or config.defer_enabled
+            ):
+                hourly_items = await self._async_get_hourly_forecast(
+                    config.weather_entity
+                )
+                if hourly_items:
+                    if config.midday_boiler_enabled:
+                        today_hourly_temps = (
+                            self._extract_today_hourly_temps(hourly_items, now_local)
+                            or None
+                        )
+                    if config.defer_enabled:
+                        target_date = (
+                            (now_local + timedelta(days=1)).date()
+                            if now_local.hour >= config.defer_start_hour
+                            else now_local.date()
+                        )
+                        morning_sunny_ratio = self._extract_morning_sunny_ratio(
+                            hourly_items, target_date
+                        )
 
             if state.enabled and config.night_dhw_mode == NIGHT_DHW_MODE_AUTO:
                 last_scan = state.dhw_profile.last_history_scan_ts
@@ -2748,6 +2917,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 battery_soc=bat_soc,
                 hdo_low_tariff=hdo_nt,
                 sunny_day_expected=sunny_expected,
+                today_hourly_temps=today_hourly_temps,
+                morning_sunny_ratio=morning_sunny_ratio,
             )
             decision = evaluate_energy(state, config, inputs)
             self._energy_decisions[hp_hash] = decision

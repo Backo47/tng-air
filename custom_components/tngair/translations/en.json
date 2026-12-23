@@ -159,6 +159,9 @@
       "status_flags": {
         "name": "Pump status bits"
       },
+      "compressor_starts_24h": {
+        "name": "Compressor starts (24 h)"
+      },
       "adaptive_water_offset": {
         "name": "Adaptive equitherm offset"
       },
@@ -523,6 +526,9 @@
     },
     "pump_not_found": {
       "message": "Could not find the target TnG-Air heat pump."
+    },
+    "no_learned_curve": {
+      "message": "Not enough learned data collected yet to calibrate the curve (or the curve already matches)."
     }
   }
 }

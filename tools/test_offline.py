@@ -1513,6 +1513,245 @@ def main() -> None:
         (22 * 60, 6 * 60 + 15, True),
     )
 
+    # 11. Smart learning & intelligence suite (v0.15.0)
+    print("\nSmart learning & intelligence suite (v0.15.0):")
+
+    # 11a. BoilerHeatProfile learns DHW heat rate (°C/min) and adapts morning preheat lead time
+    dhw_rate_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    energy.record_live_boiler_heating(dhw_rate_s, 1000.0, True, 42.0, 2.0)
+    rate_learned = energy.record_live_boiler_heating(dhw_rate_s, 2200.0, False, 50.0, 2.0)  # +8 C in 20 min = 0.4 C/min
+    check(
+        "BoilerHeatProfile learns 0.4 C/min",
+        (rate_learned, dhw_rate_s.boiler_heat_profile.get_rate(2.0)),
+        (True, 0.4),
+    )
+    # Deficit 4 C (46 -> 50) at 0.4 C/min = 10 min + 15 min buffer = 25 -> rounded up to 30 min!
+    lead_short = energy.estimate_dhw_preheat_lead_min(
+        dhw_rate_s.boiler_heat_profile, 46.0, 50.0, 2.0
+    )
+    check("estimate_dhw_preheat_lead_min shortens 60 -> 30 min", lead_short, 30)
+    lead_full = energy.estimate_dhw_preheat_lead_min(
+        dhw_rate_s.boiler_heat_profile, 50.0, 50.0, 2.0
+    )
+    check("estimate_dhw_preheat_lead_min returns 15 when already hot", lead_full, 15)
+
+    # 11b. Dynamic midday COP selects warmest NT hours (skips VT 13-14, picks 14 & 15)
+    hourly_t = [(10, 4.0), (11, 6.0), (12, 7.5), (13, 9.0), (14, 8.8), (15, 8.0), (16, 5.0)]
+    vt_w = energy.parse_time_windows("06:00-07:00,09:00-10:00,13:00-14:00,16:00-17:00")
+    warm_nt = energy.select_warmest_nt_hours(hourly_t, vt_w)
+    check("select_warmest_nt_hours skips VT 13-14 and picks 14, 15", warm_nt, [14, 15])
+    en_cfg_dyn = energy.EnergyConfig(
+        defer_enabled=False,
+        midday_boiler_enabled=True,
+        midday_start_hour=11,
+        midday_end_hour=14,
+        midday_boiler_boost=2,
+        hdo_vt_schedule="06:00-07:00,09:00-10:00,13:00-14:00,16:00-17:00",
+    )
+    d_dyn_mid = energy.evaluate_energy(
+        energy.EnergyState(enabled=True, baseline_boiler_temp=50),
+        en_cfg_dyn,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 23, 14, 10),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            today_hourly_temps=hourly_t,
+        ),
+    )
+    check(
+        "evaluate_energy activates dynamic midday COP boost at 14:10",
+        (d_dyn_mid.mode, d_dyn_mid.target_boiler_temp, d_dyn_mid.midday_dynamic_hours),
+        ("midday_cop_boost", 52, [14, 15]),
+    )
+
+    # 11c. PVYieldProfile + smart deferral (low winter yield skip, early cloudy abort, PV ramp extension)
+    pv_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    pv_s.pv_profile.peak_w_by_month["12"] = {"peak_w": 900.0, "days": 5}
+    en_cfg_def = energy.EnergyConfig(
+        defer_enabled=True,
+        defer_start_hour=21,
+        defer_fallback_hour=11,
+        surplus_start_w=1700,
+        eco_boiler_temp=40,
+    )
+    d_def_low = energy.evaluate_energy(
+        pv_s,
+        en_cfg_def,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 20, 21, 30),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            sunny_day_expected=True,
+        ),
+    )
+    check(
+        "smart deferral skipped when monthly PV peak < 85% of threshold",
+        (d_def_low.mode, d_def_low.defer_reason),
+        ("normal", "pv_yield_low"),
+    )
+    # Morning early cloudy abort at 09:30 when PV < 200 W
+    pv_ok_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    d_def_abort = energy.evaluate_energy(
+        pv_ok_s,
+        en_cfg_def,
+        energy.EnergyInputs(
+            now_ts=2000.0,
+            now_local=datetime(2026, 12, 20, 9, 30),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=40,
+            pv_power_w=50.0,
+            sunny_day_expected=False,
+            morning_sunny_ratio=0.6,
+        ),
+    )
+    check(
+        "smart deferral aborts early at 09:30 when cloudy and PV < 200 W",
+        (d_def_abort.mode, d_def_abort.defer_reason),
+        ("normal", "morning_cloudy_abort"),
+    )
+    # Smart +1h extension at fallback hour 11:00 when PV >= 50% of start threshold
+    d_def_ext = energy.evaluate_energy(
+        pv_ok_s,
+        en_cfg_def,
+        energy.EnergyInputs(
+            now_ts=3000.0,
+            now_local=datetime(2026, 12, 20, 11, 15),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=40,
+            boiler_temperature=43.0,
+            pv_power_w=1000.0,
+            sunny_day_expected=True,
+        ),
+    )
+    check(
+        "smart deferral extends at fallback hour when PV ramping up",
+        (d_def_ext.mode, d_def_ext.defer_reason),
+        ("solar_deferral", "morning_pv_extend"),
+    )
+    # PVYieldProfile records daily peak rollover
+    pv_roll_s = energy.EnergyState(enabled=True)
+    energy.record_live_pv_sample(pv_roll_s, datetime(2026, 12, 20, 12, 0), 2100.0)
+    energy.record_live_pv_sample(pv_roll_s, datetime(2026, 12, 21, 8, 0), 100.0)
+    check("PVYieldProfile records monthly peak on rollover", pv_roll_s.pv_profile.peak_w_by_month.get("12"), {"peak_w": 2100.0, "days": 1})
+
+    # 11d. Real defrost-load compensation vs. warmed-up 0-defrost damping
+    rh_base = adaptive.compute_humidity_term(2.0, 92.0)
+    rh_0_defrost = adaptive.compute_humidity_term(
+        2.0, 92.0, defrost_count_3h=0, defrost_duty_3h=0.0, telemetry_available=True, local_warmed_up=True
+    )
+    rh_3_defrost = adaptive.compute_humidity_term(
+        2.0, 92.0, defrost_count_3h=3, defrost_duty_3h=0.12, telemetry_available=True, local_warmed_up=True
+    )
+    check("0 defrosts after warmup damps humidity term", rh_0_defrost < rh_base, True)
+    check("3 defrosts in 3h boosts humidity term", rh_3_defrost > rh_base, True)
+    ad_def_s = adaptive.AdaptiveState(enabled=True, baseline_curve=dict(base_curve))
+    adaptive.record_defrost_sample(ad_def_s, 1000.0, True)
+    rec_def = adaptive.record_defrost_sample(ad_def_s, 1480.0, False)  # 8 min defrost
+    check("record_defrost_sample + get_defrost_stats", (rec_def, adaptive.get_defrost_stats(ad_def_s, 2000.0)[0]), (True, 1))
+
+    # 11e. HouseCoolingProfile & adaptive pre-VT boost
+    cool_s = energy.EnergyState(enabled=True)
+    # Mild weather (+6 C): slow cooling 0.08 C/h -> skips pre-VT boost!
+    for idx in range(2):
+        energy.record_live_cooling_sample(cool_s, 1000.0 + idx * 10000.0, False, 21.5, 6.0)
+        energy.record_live_cooling_sample(cool_s, 4600.0 + idx * 10000.0, True, 21.42, 6.0)
+    boost_mild, rate_mild = energy.compute_adaptive_pre_vt_boost(1.0, cool_s.cooling_profile, 6.0, 0.5)
+    check("mild cooling skips pre-VT boost", (boost_mild, rate_mild is not None and rate_mild < 0.1), (0.0, True))
+    # Cold weather (-9 C): fast cooling 0.75 C/h -> scales pre-VT boost up to 1.5 C!
+    for idx in range(2):
+        energy.record_live_cooling_sample(cool_s, 30000.0 + idx * 10000.0, False, 21.5, -9.0)
+        energy.record_live_cooling_sample(cool_s, 33600.0 + idx * 10000.0, True, 20.75, -9.0)
+    boost_cold, rate_cold = energy.compute_adaptive_pre_vt_boost(1.0, cool_s.cooling_profile, -9.0, 0.5)
+    check("cold fast cooling scales pre-VT boost to 1.5", (boost_cold, rate_cold is not None and rate_cold >= 0.7), (1.5, True))
+
+    # 11f. Dynamic VT battery bypass SoC
+    check("sunny morning bypass lowers 60 -> 45%", energy.compute_effective_vt_bypass_soc(60, 9, True), 45)
+    check("cloudy evening bypass raises 60 -> 70%", energy.compute_effective_vt_bypass_soc(60, 16, False), 70)
+    check("bypass 0 stays disabled", energy.compute_effective_vt_bypass_soc(0, 9, True), 0)
+
+    # 11g. CompressorHealth short-cycling detection & adaptive damper
+    ch = adaptive.CompressorHealth()
+    for i in range(3):
+        t0 = 1000.0 + i * 900.0
+        adaptive.record_compressor_sample(ch, t0, 50, 6.5)
+        adaptive.record_compressor_sample(ch, t0 + 480.0, 0, None)  # 8-min cycle
+    ch_sum = adaptive.compute_compressor_health_summary(ch, 3500.0)
+    check(
+        "CompressorHealth detects short-cycling & running ΔT",
+        (ch_sum["starts_24h"], ch_sum["starts_last_1h"], ch_sum["short_cycling_detected"], ch_sum["avg_running_delta_t"]),
+        (3, 3, True, 6.5),
+    )
+    ad_sc_s = adaptive.AdaptiveState(
+        enabled=True,
+        baseline_curve=dict(base_curve),
+        learned_buckets={"+6_humid": adaptive.BucketLearning(offset=3.0, samples=20)},
+    )
+    d_sc = adaptive.evaluate_adaptive(
+        ad_sc_s,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=5000.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            short_cycling=True,
+            room_temp=21.6,
+            target_room_temp=21.5,
+            outdoor_temp=6.0,
+            outdoor_humidity=85.0,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("short-cycling damps positive offset when room satisfied", (d_sc.short_cycling_damped, d_sc.total_offset < 3.0), (True, True))
+
+    # 11h. Auto-calibration curve recommendation (real user bucket profile)
+    real_base = {"P20": 15, "P10": 28, "P0": 38, "M10": 45, "M20": 50}
+    real_buckets = {
+        "-3_humid": adaptive.BucketLearning(offset=-0.003, samples=12),
+        "+0_humid": adaptive.BucketLearning(offset=0.816, samples=60),
+        "+3_humid": adaptive.BucketLearning(offset=1.511, samples=27),
+        "+6_humid": adaptive.BucketLearning(offset=3.381, samples=22),
+    }
+    rec_curve = adaptive.recommend_calibrated_curve(real_base, real_buckets)
+    check(
+        "recommend_calibrated_curve raises warm end & keeps M20 untouched",
+        (
+            rec_curve is not None,
+            rec_curve is not None and rec_curve["P10"] > real_base["P10"],
+            rec_curve is not None and rec_curve["P0"] >= real_base["P0"],
+            rec_curve is not None and rec_curve["M20"] == real_base["M20"],
+            rec_curve is not None and rec_curve["P20"] <= rec_curve["P10"] <= rec_curve["P0"] <= rec_curve["M10"] <= rec_curve["M20"],
+        ),
+        (True, True, True, True, True),
+    )
+
+    # 11i. Persistence round-trip & legacy dict backwards-compatibility
+    ad_sc_s.defrost_events = [(1500.0, 480.0)]
+    ad_sc_s.compressor_health = ch
+    ad_rt = adaptive.AdaptiveState.from_dict(ad_sc_s.to_dict())
+    check(
+        "AdaptiveState v0.15.0 round-trip preserves defrost & compressor health",
+        (len(ad_rt.defrost_events), len(ad_rt.compressor_health.cycles), ad_rt.compressor_health.running_delta_t_ema),
+        (1, 3, 6.5),
+    )
+    en_rt = energy.EnergyState.from_dict({**dhw_rate_s.to_dict(), "pv_profile": pv_roll_s.pv_profile.to_dict(), "cooling_profile": cool_s.cooling_profile.to_dict()})
+    check(
+        "EnergyState v0.15.0 round-trip preserves heat/PV/cooling profiles",
+        (en_rt.boiler_heat_profile.get_rate(2.0), en_rt.pv_profile.peak_w_by_month.get("12"), en_rt.cooling_profile.get_rate(6.0) is not None),
+        (0.4, {"peak_w": 2100.0, "days": 1}, True),
+    )
+    legacy_ad = adaptive.AdaptiveState.from_dict({"enabled": True, "baseline_curve": real_base})
+    legacy_en = energy.EnergyState.from_dict({"enabled": True, "baseline_boiler_temp": 50})
+    check("legacy dicts load cleanly", (legacy_ad.defrost_events, legacy_en.boiler_heat_profile.buckets, legacy_en.pv_profile.peak_w_by_month, legacy_en.cooling_profile.buckets), ([], {}, {}, {}))
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")

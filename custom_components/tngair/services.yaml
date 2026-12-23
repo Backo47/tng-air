@@ -360,3 +360,18 @@ reset_adaptive_learning:
       name: Hash čerpadla
       selector:
         text:
+
+apply_learned_curve:
+  name: Použít doporučenou kalibrovanou křivku
+  description: Zapíše doporučenou 5bodovou ekvitermní křivku vypočtenou z naučených pásem do čerpadla a vynuluje nasbírané korekce.
+  fields:
+    device_id:
+      name: Zařízení
+      description: Tepelné čerpadlo (volitelné, pokud máte jen jedno).
+      selector:
+        device:
+          integration: tngair
+    heat_pump_hash:
+      name: Hash čerpadla
+      selector:
+        text:

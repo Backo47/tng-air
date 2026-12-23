@@ -19,6 +19,11 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TngAirConfigEntry
+from .adaptive import (
+    compute_compressor_health_summary,
+    get_defrost_stats,
+    recommend_calibrated_curve,
+)
 from .api import HeatPumpSnapshot, LocalTelemetry, interpolate_equitherm
 from .const import EQUIT_CURVE_CUSTOM, EQUIT_CURVE_TO_OPTION
 from .energy import ENERGY_MODES, parse_time_windows
@@ -188,6 +193,9 @@ async def async_setup_entry(
                     for description in LOCAL_SENSORS
                 )
                 new_entities.append(TngAirStatusFlagsSensor(coordinator, hp_hash))
+                new_entities.append(
+                    TngAirCompressorHealthSensor(coordinator, hp_hash)
+                )
 
         if new_entities:
             async_add_entities(new_entities)
@@ -419,6 +427,42 @@ class TngAirStatusFlagsSensor(TngAirEntity, SensorEntity):
         }
 
 
+class TngAirCompressorHealthSensor(TngAirEntity, SensorEntity):
+    """Diagnostic sensor tracking compressor starts, average cycle duration & defrosts."""
+
+    _attr_translation_key = "compressor_starts_24h"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:counter"
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the compressor health diagnostic sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_compressor_starts_24h"
+
+    @property
+    def _summary(self) -> dict[str, Any]:
+        import time as _time
+
+        now_ts = _time.time()
+        state = self.coordinator.get_adaptive_state(self._hp_hash)
+        summary = compute_compressor_health_summary(state.compressor_health, now_ts)
+        d3, _, d24 = get_defrost_stats(state, now_ts)
+        summary["defrost_count_3h"] = d3
+        summary["defrost_count_24h"] = d24
+        return summary
+
+    @property
+    def native_value(self) -> int:
+        """Number of completed compressor cycles in the last 24 hours."""
+        return int(self._summary["starts_24h"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose short-cycling indicator, average cycle length, ΔT and defrost counts."""
+        return self._summary
+
+
 class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
     """Current parallel shift (°C) applied by the adaptive equitherm controller."""
 
@@ -454,10 +498,18 @@ class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
             key: round(bucket.offset, 2)
             for key, bucket in sorted(state.learned_buckets.items())
         }
+        cfg = self.coordinator.get_adaptive_config()
+        recommended_curve = recommend_calibrated_curve(
+            state.baseline_curve,
+            state.learned_buckets,
+            min_water_temp=cfg.min_water_temp,
+            max_water_temp=cfg.max_water_temp,
+        )
         attrs: dict[str, Any] = {
             "enabled": state.enabled,
             "status": decision.status if decision else ("active" if state.enabled else "disabled"),
             "baseline_curve": state.baseline_curve,
+            "recommended_curve": recommended_curve,
             "learned_buckets_count": len(state.learned_buckets),
             "learned_buckets": learned_map,
         }
@@ -483,6 +535,9 @@ class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
                     "weather_condition": decision.weather_condition,
                     "wind_speed_kmh": decision.wind_speed_kmh,
                     "forecast_delta_c": decision.forecast_delta_c,
+                    "defrost_count_3h": decision.defrost_count_3h,
+                    "defrost_count_24h": decision.defrost_count_24h,
+                    "short_cycling_damped": decision.short_cycling_damped,
                 }
             )
         return attrs
@@ -560,6 +615,13 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "night_dhw_days": decision.night_dhw_days,
                     "night_dhw_draws_weekday": decision.night_dhw_draws_weekday,
                     "night_dhw_draws_weekend": decision.night_dhw_draws_weekend,
+                    "effective_vt_bypass_soc": decision.effective_vt_bypass_soc,
+                    "effective_pre_vt_boost": decision.effective_pre_vt_boost,
+                    "learned_cooling_rate_c_per_h": decision.learned_cooling_rate_c_per_h,
+                    "dhw_heat_rate_c_per_min": decision.dhw_heat_rate_c_per_min,
+                    "night_dhw_lead_min": decision.night_dhw_lead_min,
+                    "midday_dynamic_hours": decision.midday_dynamic_hours,
+                    "defer_reason": decision.defer_reason,
                 }
             )
         return attrs

@@ -73,6 +73,26 @@ BUCKET_WIDTH_C = 3.0
 BUCKET_MIN_C = -18
 BUCKET_MAX_C = 15
 
+# Real defrost compensation, compressor health & curve auto-calibration (v0.15.0).
+DEFROST_WINDOW_3H_S = 10800.0
+DEFROST_WINDOW_24H_S = 86400.0
+DEFROST_MIN_DURATION_S = 60.0
+DEFROST_MAX_DURATION_S = 3600.0
+SHORT_CYCLE_MAX_STARTS_1H = 3
+SHORT_CYCLE_MIN_AVG_MIN = 15.0
+SHORT_CYCLE_MIN_DURATION_S = 30.0
+COMPRESSOR_HEALTH_MAX_CYCLES = 200
+CALIBRATION_MIN_BUCKETS = 3
+CALIBRATION_MIN_SAMPLES = 10
+CALIBRATION_MAX_DIST_C = 12.0
+CURVE_ANCHOR_TEMPS: dict[str, float] = {
+    "P20": 20.0,
+    "P10": 10.0,
+    "P0": 0.0,
+    "M10": -10.0,
+    "M20": -20.0,
+}
+
 
 def _clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
@@ -120,22 +140,41 @@ def compute_bucket_key(
 
 
 def compute_humidity_term(
-    outdoor_temp: float | None, outdoor_humidity: float | None
+    outdoor_temp: float | None,
+    outdoor_humidity: float | None,
+    *,
+    defrost_count_3h: int | None = None,
+    defrost_duty_3h: float | None = None,
+    telemetry_available: bool = False,
+    local_warmed_up: bool = False,
 ) -> float:
-    """Feed-forward boost (°C) for high humidity in the air-source frost/defrost zone."""
-    if outdoor_temp is None or outdoor_humidity is None:
-        return 0.0
-    if outdoor_temp <= -4.0 or outdoor_temp >= 9.0:
-        return 0.0
-    if 0.0 <= outdoor_temp <= 5.0:
-        temp_factor = 1.0
-    elif outdoor_temp < 0.0:
-        temp_factor = (outdoor_temp + 4.0) / 4.0
-    else:
-        temp_factor = (9.0 - outdoor_temp) / 4.0
+    """Feed-forward boost (°C) for frost/defrost load (real telemetry when available)."""
+    base = 0.0
+    if (
+        outdoor_temp is not None
+        and outdoor_humidity is not None
+        and -4.0 < outdoor_temp < 9.0
+    ):
+        if 0.0 <= outdoor_temp <= 5.0:
+            temp_factor = 1.0
+        elif outdoor_temp < 0.0:
+            temp_factor = (outdoor_temp + 4.0) / 4.0
+        else:
+            temp_factor = (9.0 - outdoor_temp) / 4.0
 
-    rh_factor = _clamp((outdoor_humidity - 75.0) / 20.0, 0.0, 1.0)
-    return round(1.8 * temp_factor * rh_factor, 2)
+        rh_factor = _clamp((outdoor_humidity - 75.0) / 20.0, 0.0, 1.0)
+        base = round(1.8 * temp_factor * rh_factor, 2)
+
+    if telemetry_available:
+        cnt = int(defrost_count_3h or 0)
+        if cnt >= 1:
+            duty = float(defrost_duty_3h or 0.0)
+            defrost_boost = _clamp(duty * 12.0 + 0.35 * cnt, 0.4, 2.2)
+            return round(max(base * 0.5, defrost_boost), 2)
+        if local_warmed_up:
+            return round(base * 0.4, 2)
+
+    return base
 
 
 def compute_weather_term(
@@ -221,6 +260,232 @@ class BucketLearning:
 
 
 @dataclass
+class CompressorHealth:
+    """Rolling 24-hour compressor cycle & running ΔT diagnostics (pure stdlib)."""
+
+    cycles: list[tuple[float, float]] = field(default_factory=list)  # (stop_ts, duration_s)
+    running_delta_t_ema: float | None = None
+    running_delta_t_samples: int = 0
+    # Runtime-only tracking (not persisted across restarts).
+    running_since_ts: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cycles": [
+                [round(float(ts), 1), round(float(dur), 1)]
+                for ts, dur in self.cycles[-COMPRESSOR_HEALTH_MAX_CYCLES:]
+            ],
+            "running_delta_t_ema": (
+                round(self.running_delta_t_ema, 2)
+                if self.running_delta_t_ema is not None
+                else None
+            ),
+            "running_delta_t_samples": int(self.running_delta_t_samples),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> CompressorHealth:
+        if not isinstance(data, dict):
+            return cls()
+        raw_cycles = data.get("cycles") or []
+        cycles: list[tuple[float, float]] = []
+        if isinstance(raw_cycles, list):
+            for item in raw_cycles[-COMPRESSOR_HEALTH_MAX_CYCLES:]:
+                if (
+                    isinstance(item, (list, tuple))
+                    and len(item) == 2
+                    and isinstance(item[0], (int, float))
+                    and isinstance(item[1], (int, float))
+                ):
+                    cycles.append((float(item[0]), float(item[1])))
+        ema = data.get("running_delta_t_ema")
+        return cls(
+            cycles=cycles,
+            running_delta_t_ema=float(ema) if isinstance(ema, (int, float)) else None,
+            running_delta_t_samples=max(0, int(data.get("running_delta_t_samples", 0))),
+        )
+
+
+def record_compressor_sample(
+    health: CompressorHealth,
+    now_ts: float,
+    compressor_hz: int,
+    delta_t: float | None = None,
+) -> bool:
+    """Update compressor cycle history & running ΔT EMA. Returns True on new cycle."""
+    if compressor_hz > 0:
+        if health.running_since_ts is None:
+            health.running_since_ts = now_ts
+        if delta_t is not None and 0.5 <= delta_t <= 25.0:
+            if health.running_delta_t_ema is None:
+                health.running_delta_t_ema = float(delta_t)
+            else:
+                health.running_delta_t_ema = (
+                    0.9 * health.running_delta_t_ema + 0.1 * float(delta_t)
+                )
+            health.running_delta_t_samples += 1
+        return False
+
+    if health.running_since_ts is not None:
+        dur = now_ts - health.running_since_ts
+        health.running_since_ts = None
+        cutoff = now_ts - DEFROST_WINDOW_24H_S
+        health.cycles = [
+            (ts, d) for ts, d in health.cycles if ts >= cutoff
+        ][-COMPRESSOR_HEALTH_MAX_CYCLES:]
+        if SHORT_CYCLE_MIN_DURATION_S <= dur <= DEFROST_WINDOW_24H_S:
+            health.cycles.append((round(now_ts, 1), round(dur, 1)))
+            return True
+    return False
+
+
+def compute_compressor_health_summary(
+    health: CompressorHealth, now_ts: float
+) -> dict[str, Any]:
+    """Return 24h/1h starts, avg cycle minutes, running ΔT, and short-cycle flag."""
+    cutoff_24h = now_ts - DEFROST_WINDOW_24H_S
+    cutoff_1h = now_ts - 3600.0
+    recent_24h = [(ts, dur) for ts, dur in health.cycles if ts >= cutoff_24h]
+    recent_1h = [item for item in recent_24h if item[0] >= cutoff_1h]
+    starts_24h = len(recent_24h)
+    starts_last_1h = len(recent_1h)
+    avg_cycle_min = (
+        round((sum(dur for _, dur in recent_24h) / starts_24h) / 60.0, 1)
+        if starts_24h > 0
+        else None
+    )
+    short_cycling = starts_last_1h >= SHORT_CYCLE_MAX_STARTS_1H or (
+        starts_24h >= 24
+        and avg_cycle_min is not None
+        and avg_cycle_min < SHORT_CYCLE_MIN_AVG_MIN
+    )
+    return {
+        "starts_24h": starts_24h,
+        "starts_last_1h": starts_last_1h,
+        "avg_cycle_minutes": avg_cycle_min,
+        "short_cycling_detected": short_cycling,
+        "avg_running_delta_t": (
+            round(health.running_delta_t_ema, 1)
+            if health.running_delta_t_ema is not None
+            else None
+        ),
+    }
+
+
+def record_defrost_sample(
+    state: AdaptiveState, now_ts: float, defrost_active: bool
+) -> bool:
+    """Track reverse-cycle defrost durations over the last 24 h."""
+    if defrost_active:
+        if state.in_defrost_since_ts is None:
+            state.in_defrost_since_ts = now_ts
+        return False
+
+    if state.in_defrost_since_ts is not None:
+        dur = now_ts - state.in_defrost_since_ts
+        state.in_defrost_since_ts = None
+        cutoff = now_ts - DEFROST_WINDOW_24H_S
+        state.defrost_events = [
+            (ts, d) for ts, d in state.defrost_events if ts >= cutoff
+        ][-COMPRESSOR_HEALTH_MAX_CYCLES:]
+        if DEFROST_MIN_DURATION_S <= dur <= DEFROST_MAX_DURATION_S:
+            state.defrost_events.append((round(now_ts, 1), round(dur, 1)))
+            return True
+    return False
+
+
+def get_defrost_stats(
+    state: AdaptiveState, now_ts: float
+) -> tuple[int, float, int]:
+    """Return ``(count_3h, duty_3h, count_24h)`` including any active defrost."""
+    cutoff_3h = now_ts - DEFROST_WINDOW_3H_S
+    cutoff_24h = now_ts - DEFROST_WINDOW_24H_S
+    events_24h = [(ts, d) for ts, d in state.defrost_events if ts >= cutoff_24h]
+    events_3h = [(ts, d) for ts, d in events_24h if ts >= cutoff_3h]
+    count_3h = len(events_3h)
+    dur_3h = sum(d for _, d in events_3h)
+    count_24h = len(events_24h)
+    if state.in_defrost_since_ts is not None:
+        ongoing = max(0.0, min(DEFROST_MAX_DURATION_S, now_ts - state.in_defrost_since_ts))
+        if ongoing >= DEFROST_MIN_DURATION_S:
+            count_3h += 1
+            count_24h += 1
+        dur_3h += ongoing
+    duty_3h = _clamp(dur_3h / DEFROST_WINDOW_3H_S, 0.0, 1.0)
+    return count_3h, round(duty_3h, 4), count_24h
+
+
+def recommend_calibrated_curve(
+    baseline: dict[str, int] | None,
+    learned_buckets: dict[str, BucketLearning],
+    *,
+    min_water_temp: int = 20,
+    max_water_temp: int = 50,
+    min_buckets: int = CALIBRATION_MIN_BUCKETS,
+    min_samples_per_bucket: int = CALIBRATION_MIN_SAMPLES,
+) -> dict[str, int] | None:
+    """Compute a monotonic 5-point curve absorbing mature ``learned_buckets`` offsets."""
+    base = normalize_curve(baseline)
+    if base is None or not learned_buckets:
+        return None
+
+    # Merge humid/dry regimes at identical outdoor temperatures via sample-weighted mean.
+    temp_sums: dict[int, float] = {}
+    temp_counts: dict[int, int] = {}
+    for key, bucket in learned_buckets.items():
+        if bucket.samples < min_samples_per_bucket or "_" not in key:
+            continue
+        t_part = key.split("_", 1)[0]
+        try:
+            temp_c = int(t_part)
+        except ValueError:
+            continue
+        temp_sums[temp_c] = temp_sums.get(temp_c, 0.0) + bucket.offset * bucket.samples
+        temp_counts[temp_c] = temp_counts.get(temp_c, 0) + bucket.samples
+
+    total_samples = sum(temp_counts.values())
+    if len(temp_counts) < min_buckets and not (
+        len(temp_counts) >= 2 and total_samples >= 40
+    ):
+        return None
+
+    merged = [(t, temp_sums[t] / temp_counts[t], temp_counts[t]) for t in temp_counts]
+    out: dict[str, int] = {}
+    for key in CURVE_SHORT_KEYS:
+        anchor_t = CURVE_ANCHOR_TEMPS[key]
+        nearby = [
+            (t, off, cnt)
+            for t, off, cnt in merged
+            if abs(t - anchor_t) <= CALIBRATION_MAX_DIST_C
+        ]
+        if not nearby:
+            out[key] = max(min_water_temp, min(max_water_temp, base[key]))
+            continue
+        min_dist = min(abs(t - anchor_t) for t, _, _ in nearby)
+        proximity = 1.0 - min_dist / (CALIBRATION_MAX_DIST_C + 1.0)
+        weighted_sum = 0.0
+        weight_total = 0.0
+        for t, off, cnt in nearby:
+            w = cnt * (1.0 - abs(t - anchor_t) / (CALIBRATION_MAX_DIST_C + 1.0))
+            weighted_sum += off * w
+            weight_total += w
+        adj = (weighted_sum / weight_total) * proximity if weight_total > 0 else 0.0
+        out[key] = max(
+            min_water_temp, min(max_water_temp, int(round(base[key] + adj)))
+        )
+
+    # Enforce monotonic non-decreasing water temp as outdoor temp drops.
+    for i in range(1, len(CURVE_SHORT_KEYS)):
+        prev_k, cur_k = CURVE_SHORT_KEYS[i - 1], CURVE_SHORT_KEYS[i]
+        if out[cur_k] < out[prev_k]:
+            out[cur_k] = out[prev_k]
+
+    if out == base:
+        return None
+    return out
+
+
+@dataclass
 class AdaptiveInputs:
     """All live measurements passed into one evaluation cycle."""
 
@@ -238,6 +503,9 @@ class AdaptiveInputs:
     energy_offset_c: float = 0.0
     defrost_active: bool = False
     heating_boost: bool = False
+    telemetry_available: bool = False
+    local_uptime_min: int | None = None
+    short_cycling: bool = False
     current_curve: dict[str, int] | None = None
     current_heating_mode: int | None = None
     current_equit_curve: int | None = None
@@ -270,6 +538,9 @@ class AdaptiveDecision:
     wind_speed_kmh: float | None = None
     forecast_delta_c: float | None = None
     learned_updated: bool = False
+    defrost_count_3h: int = 0
+    defrost_count_24h: int = 0
+    short_cycling_damped: bool = False
 
 
 @dataclass
@@ -284,9 +555,12 @@ class AdaptiveState:
     last_eval_ts: float | None = None
     steady_minutes: float = 0.0
     learned_buckets: dict[str, BucketLearning] = field(default_factory=dict)
+    defrost_events: list[tuple[float, float]] = field(default_factory=list)
+    compressor_health: CompressorHealth = field(default_factory=CompressorHealth)
     # Runtime-only fields (not persisted).
     last_energy_offset: float = 0.0
     restore_pending: bool = False
+    in_defrost_since_ts: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -299,6 +573,11 @@ class AdaptiveState:
             "learned_buckets": {
                 k: v.to_dict() for k, v in self.learned_buckets.items()
             },
+            "defrost_events": [
+                [round(float(ts), 1), round(float(dur), 1)]
+                for ts, dur in self.defrost_events[-COMPRESSOR_HEALTH_MAX_CYCLES:]
+            ],
+            "compressor_health": self.compressor_health.to_dict(),
         }
 
     @classmethod
@@ -309,6 +588,17 @@ class AdaptiveState:
             for key, val in raw_buckets.items():
                 if isinstance(val, dict):
                     buckets[str(key)] = BucketLearning.from_dict(val)
+        raw_defrost = data.get("defrost_events") or []
+        defrost_events: list[tuple[float, float]] = []
+        if isinstance(raw_defrost, list):
+            for item in raw_defrost[-COMPRESSOR_HEALTH_MAX_CYCLES:]:
+                if (
+                    isinstance(item, (list, tuple))
+                    and len(item) == 2
+                    and isinstance(item[0], (int, float))
+                    and isinstance(item[1], (int, float))
+                ):
+                    defrost_events.append((float(item[0]), float(item[1])))
         return cls(
             enabled=bool(data.get("enabled", False)),
             baseline_curve=normalize_curve(data.get("baseline_curve")),
@@ -325,6 +615,8 @@ class AdaptiveState:
             ),
             steady_minutes=float(data.get("steady_minutes", 0.0)),
             learned_buckets=buckets,
+            defrost_events=defrost_events,
+            compressor_health=CompressorHealth.from_dict(data.get("compressor_health")),
         )
 
     def reset_learning(self) -> None:
@@ -353,6 +645,10 @@ def evaluate_adaptive(
         round(state.learned_buckets[bucket_key].offset, 2)
         if bucket_key and bucket_key in state.learned_buckets
         else 0.0
+    )
+
+    defrost_count_3h, defrost_duty_3h, defrost_count_24h = get_defrost_stats(
+        state, inputs.now_ts
     )
 
     def _paused(status: str) -> AdaptiveDecision:
@@ -391,6 +687,8 @@ def evaluate_adaptive(
             weather_condition=inputs.weather_condition,
             wind_speed_kmh=inputs.wind_speed_kmh,
             forecast_delta_c=inputs.forecast_delta_c,
+            defrost_count_3h=defrost_count_3h,
+            defrost_count_24h=defrost_count_24h,
         )
 
     if not state.enabled:
@@ -424,8 +722,18 @@ def evaluate_adaptive(
     kp, ki, max_i = config.pi_gains
     max_offset = float(config.max_offset)
 
-    # Layer 2 & 3 feed-forward terms
-    humidity_term = compute_humidity_term(inputs.outdoor_temp, inputs.outdoor_humidity)
+    # Layer 2 & 3 feed-forward terms (uses real defrost history when local telemetry is available)
+    local_warmed_up = (
+        inputs.local_uptime_min is not None and inputs.local_uptime_min >= 120
+    )
+    humidity_term = compute_humidity_term(
+        inputs.outdoor_temp,
+        inputs.outdoor_humidity,
+        defrost_count_3h=defrost_count_3h,
+        defrost_duty_3h=defrost_duty_3h,
+        telemetry_available=inputs.telemetry_available,
+        local_warmed_up=local_warmed_up,
+    )
     weather_term = compute_weather_term(
         inputs.outdoor_temp, inputs.weather_condition, inputs.wind_speed_kmh
     )
@@ -502,6 +810,21 @@ def evaluate_adaptive(
     )
     total_offset = round(_clamp(raw_total, -max_offset, max_offset), 2)
 
+    # Gentle short-cycling damper when room is satisfied in mild weather.
+    short_cycling_damped = False
+    if (
+        inputs.short_cycling
+        and abs(energy_term) < 0.05
+        and inputs.room_temp is not None
+        and inputs.target_room_temp is not None
+        and inputs.room_temp >= inputs.target_room_temp
+        and inputs.outdoor_temp is not None
+        and inputs.outdoor_temp >= 4.0
+        and total_offset > 0.0
+    ):
+        total_offset = round(max(0.0, total_offset - 1.0), 2)
+        short_cycling_damped = True
+
     # Integer rounding with hysteresis to prevent ±1 °C oscillation around .5 boundaries.
     if state.last_applied_offset is not None:
         if abs(total_offset - state.last_applied_offset) >= HYSTERESIS_THRESHOLD_C:
@@ -563,4 +886,7 @@ def evaluate_adaptive(
         wind_speed_kmh=inputs.wind_speed_kmh,
         forecast_delta_c=inputs.forecast_delta_c,
         learned_updated=learned_updated,
+        defrost_count_3h=defrost_count_3h,
+        defrost_count_24h=defrost_count_24h,
+        short_cycling_damped=short_cycling_damped,
     )

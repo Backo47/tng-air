@@ -14,7 +14,7 @@ MIN_SCAN_INTERVAL = 30
 MAX_SCAN_INTERVAL = 1800
 
 MANUFACTURER = "TnG-Air"
-VERSION = "0.14.6"
+VERSION = "0.15.0"
 
 # Connection modes & local/hybrid server configuration.
 CONF_CONNECTION_MODE = "connection_mode"
@@ -179,6 +179,7 @@ SERVICE_SET_THERMOSTAT_SCHEDULE = "set_thermostat_schedule"
 SERVICE_UPDATE_SETTINGS = "update_settings"
 SERVICE_SET_DIAGNOSTICS = "set_diagnostics"
 SERVICE_RESET_ADAPTIVE_LEARNING = "reset_adaptive_learning"
+SERVICE_APPLY_LEARNED_CURVE = "apply_learned_curve"
 
 # Bundled Lovelace card static serving.
 FRONTEND_URL_BASE = "/tngair_static"

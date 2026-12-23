@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import math
 from typing import Any
 
 ENERGY_MODES: list[str] = [
@@ -244,6 +245,8 @@ class EnergyInputs:
     vacation_turn_off_boiler: bool = True
     boiler_boost: bool = False
     heating_boost: bool = False
+    today_hourly_temps: list[tuple[int, float]] | None = None
+    morning_sunny_ratio: float | None = None
 
 
 @dataclass
@@ -275,6 +278,14 @@ class EnergyDecision:
     night_dhw_days: int = 0
     night_dhw_draws_weekday: int = 0
     night_dhw_draws_weekend: int = 0
+    # v0.15.0 smart learning diagnostics
+    effective_vt_bypass_soc: int = 0
+    effective_pre_vt_boost: float = 0.0
+    learned_cooling_rate_c_per_h: float | None = None
+    dhw_heat_rate_c_per_min: float | None = None
+    night_dhw_lead_min: int | None = None
+    midday_dynamic_hours: list[int] | None = None
+    defer_reason: str | None = None
 
 
 def format_minute_time(minute_of_day: int) -> str:
@@ -530,6 +541,349 @@ def record_live_boiler_sample(
     return changed
 
 
+def _heat_bucket_key(outdoor_temp: float | None) -> str:
+    if outdoor_temp is None:
+        return "default"
+    b = int(round(outdoor_temp / 5.0) * 5)
+    b = max(-10, min(15, b))
+    return f"{b:+d}"
+
+
+@dataclass
+class BoilerHeatProfile:
+    """Learned DHW boiler heating speed (°C/min) bucketed by outdoor temperature."""
+
+    buckets: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def get_rate(self, outdoor_temp: float | None) -> float | None:
+        key = _heat_bucket_key(outdoor_temp)
+        entry = self.buckets.get(key)
+        if entry and int(entry.get("samples", 0)) >= 1:
+            return float(entry["rate_c_per_min"])
+        fallback = self.buckets.get("default")
+        if fallback and int(fallback.get("samples", 0)) >= 1:
+            return float(fallback["rate_c_per_min"])
+        return None
+
+    def update(self, outdoor_temp: float | None, rate_c_per_min: float) -> None:
+        rate = _clamp(rate_c_per_min, 0.05, 1.5)
+        for key in {_heat_bucket_key(outdoor_temp), "default"}:
+            entry = self.buckets.get(key)
+            if entry is None:
+                self.buckets[key] = {"rate_c_per_min": round(rate, 3), "samples": 1}
+            else:
+                n = int(entry.get("samples", 0)) + 1
+                alpha = 0.25 if n > 4 else 1.0 / n
+                new_r = (1.0 - alpha) * float(entry["rate_c_per_min"]) + alpha * rate
+                self.buckets[key] = {"rate_c_per_min": round(new_r, 3), "samples": n}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"buckets": dict(self.buckets)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> BoilerHeatProfile:
+        if not isinstance(data, dict) or not isinstance(data.get("buckets"), dict):
+            return cls()
+        buckets: dict[str, dict[str, Any]] = {}
+        for k, v in data["buckets"].items():
+            if isinstance(v, dict) and isinstance(v.get("rate_c_per_min"), (int, float)):
+                buckets[str(k)] = {
+                    "rate_c_per_min": float(v["rate_c_per_min"]),
+                    "samples": max(0, int(v.get("samples", 0))),
+                }
+        return cls(buckets=buckets)
+
+
+def record_live_boiler_heating(
+    state: EnergyState,
+    now_ts: float,
+    boiler_heating_now: bool,
+    boiler_temp: float | None,
+    outdoor_temp: float | None,
+) -> bool:
+    """Learn boiler heating speed (°C/min) from active DHW runs. Returns True on update."""
+    if boiler_heating_now:
+        if state.dhw_heat_start_ts is None and boiler_temp is not None:
+            state.dhw_heat_start_ts = now_ts
+            state.dhw_heat_start_temp = float(boiler_temp)
+            state.dhw_heat_outdoor_temp = outdoor_temp
+        return False
+
+    if state.dhw_heat_start_ts is not None and state.dhw_heat_start_temp is not None:
+        dur_s = now_ts - state.dhw_heat_start_ts
+        start_t = state.dhw_heat_start_temp
+        out_t = state.dhw_heat_outdoor_temp
+        state.dhw_heat_start_ts = None
+        state.dhw_heat_start_temp = None
+        state.dhw_heat_outdoor_temp = None
+        if boiler_temp is not None and 300.0 <= dur_s <= 5400.0:
+            delta_c = float(boiler_temp) - start_t
+            if delta_c >= 2.0:
+                rate = delta_c / (dur_s / 60.0)
+                state.boiler_heat_profile.update(out_t, rate)
+                return True
+    return False
+
+
+def estimate_dhw_preheat_lead_min(
+    profile: BoilerHeatProfile,
+    current_boiler_temp: float | None,
+    target_boiler_temp: float | None,
+    outdoor_temp: float | None,
+) -> int:
+    """Estimate minutes before first morning draw to start DHW reheating."""
+    rate = profile.get_rate(outdoor_temp)
+    if rate is None or current_boiler_temp is None or target_boiler_temp is None:
+        return DHW_PREHEAT_LEAD_MIN
+    deficit = float(target_boiler_temp) - float(current_boiler_temp)
+    if deficit <= 0.0:
+        return 15
+    needed_min = deficit / rate + 15.0  # 15 min buffer before shower
+    rounded_up = int(math.ceil(needed_min / DHW_SLOT_MINUTES) * DHW_SLOT_MINUTES)
+    return int(_clamp(rounded_up, 30, 90))
+
+
+@dataclass
+class PVYieldProfile:
+    """Learned daily peak PV production (W) per calendar month."""
+
+    peak_w_by_month: dict[str, dict[str, Any]] = field(default_factory=dict)
+    last_day_iso: str | None = None
+    today_peak_w: float = 0.0
+
+    def expected_peak_w(self, month: int) -> float | None:
+        entry = self.peak_w_by_month.get(f"{int(month):02d}")
+        if entry and int(entry.get("days", 0)) >= 3:
+            return float(entry["peak_w"])
+        return None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "peak_w_by_month": dict(self.peak_w_by_month),
+            "last_day_iso": self.last_day_iso,
+            "today_peak_w": round(float(self.today_peak_w), 1),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> PVYieldProfile:
+        if not isinstance(data, dict):
+            return cls()
+        raw_map = data.get("peak_w_by_month") or {}
+        peaks: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                if isinstance(v, dict) and isinstance(v.get("peak_w"), (int, float)):
+                    peaks[str(k)] = {
+                        "peak_w": float(v["peak_w"]),
+                        "days": max(0, int(v.get("days", 0))),
+                    }
+        return cls(
+            peak_w_by_month=peaks,
+            last_day_iso=(
+                str(data["last_day_iso"])
+                if data.get("last_day_iso") is not None
+                else None
+            ),
+            today_peak_w=max(0.0, float(data.get("today_peak_w", 0.0))),
+        )
+
+
+def record_live_pv_sample(
+    state: EnergyState,
+    now_local: datetime,
+    pv_power_w: float | None,
+) -> bool:
+    """Track daily peak PV power and fold completed days into monthly profile."""
+    if pv_power_w is None:
+        return False
+    prof = state.pv_profile
+    day_iso = now_local.date().isoformat()
+    changed = False
+
+    if prof.last_day_iso is None:
+        prof.last_day_iso = day_iso
+        prof.today_peak_w = max(0.0, float(pv_power_w))
+        return True
+
+    if prof.last_day_iso != day_iso:
+        if prof.today_peak_w >= 200.0:
+            try:
+                prev_month = f"{int(prof.last_day_iso[5:7]):02d}"
+            except (ValueError, IndexError):
+                prev_month = f"{now_local.month:02d}"
+            entry = prof.peak_w_by_month.get(prev_month)
+            if entry is None:
+                prof.peak_w_by_month[prev_month] = {
+                    "peak_w": round(prof.today_peak_w, 1),
+                    "days": 1,
+                }
+            else:
+                days = min(60, int(entry.get("days", 0)) + 1)
+                alpha = 0.2 if days > 5 else 1.0 / days
+                new_peak = (1.0 - alpha) * float(entry["peak_w"]) + alpha * prof.today_peak_w
+                prof.peak_w_by_month[prev_month] = {
+                    "peak_w": round(new_peak, 1),
+                    "days": days,
+                }
+        prof.last_day_iso = day_iso
+        prof.today_peak_w = max(0.0, float(pv_power_w))
+        return True
+
+    if float(pv_power_w) > prof.today_peak_w + 50.0:
+        prof.today_peak_w = float(pv_power_w)
+        changed = True
+    return changed
+
+
+def _cooling_bucket_key(outdoor_temp: float) -> tuple[str, int]:
+    b = int(round(outdoor_temp / 3.0) * 3)
+    b = max(-12, min(12, b))
+    return f"{b:+d}", b
+
+
+@dataclass
+class HouseCoolingProfile:
+    """Learned room cooling speed (°C/h) while heating is paused/off, by 3°C buckets."""
+
+    buckets: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def get_rate(self, outdoor_temp: float | None) -> float | None:
+        if outdoor_temp is None or not self.buckets:
+            return None
+        exact_key, b = _cooling_bucket_key(outdoor_temp)
+        for cand_key in (exact_key, f"{b - 3:+d}", f"{b + 3:+d}"):
+            entry = self.buckets.get(cand_key)
+            if entry and int(entry.get("samples", 0)) >= 2:
+                return float(entry["rate_c_per_h"])
+        return None
+
+    def update(self, outdoor_temp: float, rate_c_per_h: float) -> None:
+        key, _ = _cooling_bucket_key(outdoor_temp)
+        rate = _clamp(rate_c_per_h, 0.0, 2.0)
+        entry = self.buckets.get(key)
+        if entry is None:
+            self.buckets[key] = {"rate_c_per_h": round(rate, 3), "samples": 1}
+        else:
+            n = min(60, int(entry.get("samples", 0)) + 1)
+            alpha = 0.25 if n > 4 else 1.0 / n
+            new_r = (1.0 - alpha) * float(entry["rate_c_per_h"]) + alpha * rate
+            self.buckets[key] = {"rate_c_per_h": round(new_r, 3), "samples": n}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"buckets": dict(self.buckets)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> HouseCoolingProfile:
+        if not isinstance(data, dict) or not isinstance(data.get("buckets"), dict):
+            return cls()
+        buckets: dict[str, dict[str, Any]] = {}
+        for k, v in data["buckets"].items():
+            if isinstance(v, dict) and isinstance(v.get("rate_c_per_h"), (int, float)):
+                buckets[str(k)] = {
+                    "rate_c_per_h": float(v["rate_c_per_h"]),
+                    "samples": max(0, int(v.get("samples", 0))),
+                }
+        return cls(buckets=buckets)
+
+
+def record_live_cooling_sample(
+    state: EnergyState,
+    now_ts: float,
+    heating_on: bool,
+    room_temp: float | None,
+    outdoor_temp: float | None,
+) -> bool:
+    """Learn house cooling rate (°C/h) during off/VT-pause windows."""
+    if not heating_on:
+        if state.cool_track_start_ts is None and room_temp is not None and outdoor_temp is not None:
+            state.cool_track_start_ts = now_ts
+            state.cool_track_start_room = float(room_temp)
+            state.cool_track_outdoor = float(outdoor_temp)
+            return False
+        if (
+            state.cool_track_start_ts is not None
+            and (now_ts - state.cool_track_start_ts) >= 10800.0
+            and room_temp is not None
+        ):
+            dur_s = now_ts - state.cool_track_start_ts
+            drop = (state.cool_track_start_room or float(room_temp)) - float(room_temp)
+            out_t = state.cool_track_outdoor
+            state.cool_track_start_ts = now_ts
+            state.cool_track_start_room = float(room_temp)
+            state.cool_track_outdoor = outdoor_temp
+            if out_t is not None and 0.0 <= drop <= 2.5:
+                state.cooling_profile.update(out_t, drop / (dur_s / 3600.0))
+                return True
+        return False
+
+    if state.cool_track_start_ts is not None and state.cool_track_start_room is not None:
+        dur_s = now_ts - state.cool_track_start_ts
+        start_r = state.cool_track_start_room
+        out_t = state.cool_track_outdoor
+        state.cool_track_start_ts = None
+        state.cool_track_start_room = None
+        state.cool_track_outdoor = None
+        if room_temp is not None and out_t is not None and 1800.0 <= dur_s <= 10800.0:
+            drop = start_r - float(room_temp)
+            if 0.0 <= drop <= 2.5:
+                state.cooling_profile.update(out_t, drop / (dur_s / 3600.0))
+                return True
+    return False
+
+
+def compute_adaptive_pre_vt_boost(
+    base_boost: float,
+    profile: HouseCoolingProfile,
+    outdoor_temp: float | None,
+    max_room_drop: float,
+) -> tuple[float, float | None]:
+    """Scale pre-VT boost by learned house cooling rate vs. allowed room drop."""
+    if base_boost <= 0.0:
+        return 0.0, profile.get_rate(outdoor_temp)
+    rate = profile.get_rate(outdoor_temp)
+    if rate is None:
+        return round(_clamp(base_boost, 0.0, 3.0), 2), None
+    ratio = rate / max(0.2, float(max_room_drop))
+    if ratio < 0.25:
+        return 0.0, round(rate, 3)
+    scaled = _clamp(base_boost * _clamp(ratio, 0.5, 1.5), 0.0, 3.0)
+    return round(scaled * 2.0) / 2.0, round(rate, 3)
+
+
+def compute_effective_vt_bypass_soc(
+    base_soc: int, hour: int, sunny_expected: bool | None
+) -> int:
+    """Dynamically adjust VT battery bypass SoC based on time of day & sun forecast."""
+    if base_soc <= 0:
+        return 0
+    if hour < 12 and sunny_expected is True:
+        return max(20, int(base_soc) - 15)
+    if hour >= 15 and sunny_expected is False:
+        return min(95, int(base_soc) + 10)
+    return int(base_soc)
+
+
+def select_warmest_nt_hours(
+    hourly_temps: list[tuple[int, float]],
+    vt_windows: list[tuple[int, int]],
+    *,
+    count: int = 2,
+    min_hour: int = 9,
+    max_hour: int = 17,
+) -> list[int]:
+    """Select the ``count`` warmest non-VT daytime hours from hourly forecast."""
+    candidates = [
+        (int(h), float(t))
+        for h, t in hourly_temps
+        if min_hour <= int(h) <= max_hour
+        and not is_minute_in_windows(int(h) * 60 + 30, vt_windows)
+    ]
+    if not candidates:
+        return []
+    candidates.sort(key=lambda item: (-item[1], item[0]))
+    return sorted({h for h, _ in candidates[: max(1, count)]})
+
+
 def _slot_is_active(
     slots: list[float],
     idx: int,
@@ -550,14 +904,16 @@ def compute_night_dhw_window(
     profile: DHWUsageProfile,
     is_weekend: bool,
     vt_windows: list[tuple[int, int]] | None = None,
+    *,
+    preheat_lead_min: int = DHW_PREHEAT_LEAD_MIN,
 ) -> tuple[int, int, bool]:
     """Compute ``(start_min, end_min, learned)`` in minutes since midnight (15-min steps).
 
     - Evening start: 15 min after the end of the last active evening slot
       (18:00..23:45), clamped to ``19:30..23:30``.
-    - Morning end: 60 min BEFORE the first active morning slot (04:30..11:00)
-      so the boiler finishes reheating before the first shower, clamped to
-      ``04:00..10:00``.
+    - Morning end: ``preheat_lead_min`` BEFORE the first active morning slot
+      (04:30..11:00) so the boiler finishes reheating before the first shower,
+      clamped to ``04:00..10:00``.
     - HDO awareness: if the morning reheat overlaps a high-tariff (VT) window,
       prefers starting right when VT ends if >=45 min remain before the first
       draw; otherwise shifts reheat ahead of VT into cheap NT.
@@ -606,7 +962,7 @@ def compute_night_dhw_window(
         if morning_active:
             first_morning_draw_min = min(morning_active) * DHW_SLOT_MINUTES
             end_min = int(
-                _clamp(first_morning_draw_min - DHW_PREHEAT_LEAD_MIN, 4 * 60, 10 * 60)
+                _clamp(first_morning_draw_min - preheat_lead_min, 4 * 60, 10 * 60)
             )
             learned = True
         else:
@@ -662,8 +1018,17 @@ class EnergyState:
     deficit_since_ts: float | None = None
     last_boiler_write_ts: float | None = None
     dhw_profile: DHWUsageProfile = field(default_factory=DHWUsageProfile)
+    boiler_heat_profile: BoilerHeatProfile = field(default_factory=BoilerHeatProfile)
+    pv_profile: PVYieldProfile = field(default_factory=PVYieldProfile)
+    cooling_profile: HouseCoolingProfile = field(default_factory=HouseCoolingProfile)
     recent_boiler_samples: list[tuple[float, float]] = field(default_factory=list)
-    # Runtime-only guard hysteresis & manual override state (not persisted).
+    # Runtime-only guard hysteresis, learning trackers & manual override state (not persisted).
+    dhw_heat_start_ts: float | None = None
+    dhw_heat_start_temp: float | None = None
+    dhw_heat_outdoor_temp: float | None = None
+    cool_track_start_ts: float | None = None
+    cool_track_start_room: float | None = None
+    cool_track_outdoor: float | None = None
     vt_boiler_guard_active: bool = False
     vt_outdoor_guard_active: bool = False
     vt_room_guard_active: bool = False
@@ -684,6 +1049,9 @@ class EnergyState:
             "solar_active": self.solar_active,
             "last_boiler_write_ts": self.last_boiler_write_ts,
             "dhw_profile": self.dhw_profile.to_dict(),
+            "boiler_heat_profile": self.boiler_heat_profile.to_dict(),
+            "pv_profile": self.pv_profile.to_dict(),
+            "cooling_profile": self.cooling_profile.to_dict(),
         }
 
     @classmethod
@@ -714,6 +1082,11 @@ class EnergyState:
                 else None
             ),
             dhw_profile=DHWUsageProfile.from_dict(data.get("dhw_profile")),
+            boiler_heat_profile=BoilerHeatProfile.from_dict(
+                data.get("boiler_heat_profile")
+            ),
+            pv_profile=PVYieldProfile.from_dict(data.get("pv_profile")),
+            cooling_profile=HouseCoolingProfile.from_dict(data.get("cooling_profile")),
         )
 
 
@@ -902,38 +1275,101 @@ def evaluate_energy(
     else:
         is_high_tariff = is_minute_in_windows(minute_of_day, vt_windows)
 
+    effective_vt_bypass_soc = compute_effective_vt_bypass_soc(
+        config.vt_battery_bypass_soc,
+        inputs.now_local.hour,
+        inputs.sunny_day_expected,
+    )
     if (
         is_high_tariff
-        and config.vt_battery_bypass_soc > 0
+        and effective_vt_bypass_soc > 0
         and inputs.battery_soc is not None
     ):
         if not state.vt_bypass_active:
-            if inputs.battery_soc >= float(config.vt_battery_bypass_soc):
+            if inputs.battery_soc >= float(effective_vt_bypass_soc):
                 state.vt_bypass_active = True
         else:
-            if inputs.battery_soc < float(config.vt_battery_bypass_soc) - VT_BYPASS_HYSTERESIS_PCT:
+            if inputs.battery_soc < float(effective_vt_bypass_soc) - VT_BYPASS_HYSTERESIS_PCT:
                 state.vt_bypass_active = False
     else:
         state.vt_bypass_active = False
     battery_vt_bypass = is_high_tariff and state.vt_bypass_active
 
+    effective_pre_vt_boost, learned_cooling_rate = compute_adaptive_pre_vt_boost(
+        config.pre_vt_boost,
+        state.cooling_profile,
+        inputs.outdoor_temp,
+        config.vt_pause_max_room_drop,
+    )
     mins_to_vt = minutes_until_next_window(minute_of_day, vt_windows)
     is_pre_vt = (
         not is_high_tariff
         and mins_to_vt is not None
         and 0 < mins_to_vt <= PRE_VT_LOOKAHEAD_MIN
-        and config.pre_vt_boost > 0.0
+        and effective_pre_vt_boost > 0.0
     )
 
     # --- 3. Sunny-day deferral, self-learning night DHW eco, midday COP ----
     in_defer_span = is_in_deferral_window(
         inputs.now_local.hour, config.defer_start_hour, config.defer_fallback_hour
     )
-    solar_deferral_active = (
-        config.defer_enabled
-        and in_defer_span
-        and inputs.sunny_day_expected is True
+    target_month = (
+        (inputs.now_local.month % 12) + 1
+        if (
+            inputs.now_local.hour >= config.defer_start_hour
+            and inputs.now_local.day >= 28
+        )
+        else inputs.now_local.month
     )
+    expected_pv_peak = state.pv_profile.expected_peak_w(target_month)
+    pv_yield_low = (
+        expected_pv_peak is not None
+        and expected_pv_peak < 0.85 * float(config.surplus_start_w)
+    )
+    sunny_ok = (
+        inputs.morning_sunny_ratio >= 0.4
+        if inputs.morning_sunny_ratio is not None
+        else inputs.sunny_day_expected is True
+    )
+    early_morning_abort = (
+        9 <= inputs.now_local.hour < config.defer_fallback_hour
+        and inputs.sunny_day_expected is False
+        and (inputs.pv_power_w is None or inputs.pv_power_w < 200.0)
+    )
+    smart_extend = (
+        config.defer_enabled
+        and inputs.now_local.hour == config.defer_fallback_hour
+        and inputs.pv_power_w is not None
+        and inputs.pv_power_w >= float(config.surplus_start_w) * 0.5
+        and (
+            inputs.boiler_temperature is None
+            or inputs.boiler_temperature >= float(config.eco_boiler_temp) + 2.0
+        )
+    )
+    defer_reason: str | None = None
+    if not config.defer_enabled:
+        solar_deferral_active = False
+    elif smart_extend:
+        solar_deferral_active = True
+        defer_reason = "morning_pv_extend"
+    elif in_defer_span:
+        if pv_yield_low:
+            solar_deferral_active = False
+            defer_reason = "pv_yield_low"
+        elif early_morning_abort:
+            solar_deferral_active = False
+            defer_reason = "morning_cloudy_abort"
+        elif sunny_ok:
+            solar_deferral_active = True
+            defer_reason = (
+                "morning_sunny"
+                if inputs.morning_sunny_ratio is not None
+                else "sunny_forecast"
+            )
+        else:
+            solar_deferral_active = False
+    else:
+        solar_deferral_active = False
 
     eff_night_mode = (
         config.night_dhw_mode
@@ -943,16 +1379,23 @@ def evaluate_energy(
     if eff_night_mode == "off" and config.night_dhw_enabled:
         eff_night_mode = "auto"
 
+    dhw_heat_rate = state.boiler_heat_profile.get_rate(inputs.outdoor_temp)
+    preheat_lead_min = estimate_dhw_preheat_lead_min(
+        state.boiler_heat_profile,
+        inputs.boiler_temperature,
+        state.baseline_boiler_temp,
+        inputs.outdoor_temp,
+    )
     if eff_night_mode == "manual":
         wk_start = we_start = int(_clamp(config.night_dhw_start_hour, 18, 23)) * 60
         wk_end = we_end = int(_clamp(config.night_dhw_end_hour, 4, 10)) * 60
         night_dhw_learned = False
     elif eff_night_mode == "auto":
         wk_start, wk_end, wk_learned = compute_night_dhw_window(
-            state.dhw_profile, False, vt_windows
+            state.dhw_profile, False, vt_windows, preheat_lead_min=preheat_lead_min
         )
         we_start, we_end, we_learned = compute_night_dhw_window(
-            state.dhw_profile, True, vt_windows
+            state.dhw_profile, True, vt_windows, preheat_lead_min=preheat_lead_min
         )
         night_dhw_learned = wk_learned or we_learned
     else:
@@ -974,9 +1417,17 @@ def evaluate_energy(
         format_minute_window(we_start, we_end) if eff_night_mode != "off" else None
     )
 
-    in_midday_span = is_in_deferral_window(
-        inputs.now_local.hour, config.midday_start_hour, config.midday_end_hour
-    )
+    midday_dynamic_hours: list[int] | None = None
+    if config.midday_boiler_enabled and inputs.today_hourly_temps:
+        midday_dynamic_hours = (
+            select_warmest_nt_hours(inputs.today_hourly_temps, vt_windows) or None
+        )
+    if midday_dynamic_hours:
+        in_midday_span = inputs.now_local.hour in midday_dynamic_hours
+    else:
+        in_midday_span = is_in_deferral_window(
+            inputs.now_local.hour, config.midday_start_hour, config.midday_end_hour
+        )
     midday_cop_active = (
         config.midday_boiler_enabled
         and in_midday_span
@@ -1024,18 +1475,18 @@ def evaluate_energy(
     elif solar_deferral_active:
         mode = "solar_deferral"
         heating_offset = (
-            round(_clamp(config.pre_vt_boost, 0.0, 3.0), 2) if is_pre_vt else 0.0
+            effective_pre_vt_boost if is_pre_vt else 0.0
         )
         target_boiler = eco_boiler
     elif night_dhw_active:
         mode = "night_dhw_eco"
         heating_offset = (
-            round(_clamp(config.pre_vt_boost, 0.0, 3.0), 2) if is_pre_vt else 0.0
+            effective_pre_vt_boost if is_pre_vt else 0.0
         )
         target_boiler = eco_boiler
     elif is_pre_vt:
         mode = "pre_high_tariff"
-        heating_offset = round(_clamp(config.pre_vt_boost, 0.0, 3.0), 2)
+        heating_offset = effective_pre_vt_boost
         target_boiler = midday_boiler if midday_cop_active else baseline_boiler
     elif midday_cop_active:
         mode = "midday_cop_boost"
@@ -1242,4 +1693,11 @@ def evaluate_energy(
         night_dhw_days=state.dhw_profile.total_days,
         night_dhw_draws_weekday=state.dhw_profile.weekday_draws,
         night_dhw_draws_weekend=state.dhw_profile.weekend_draws,
+        effective_vt_bypass_soc=effective_vt_bypass_soc,
+        effective_pre_vt_boost=effective_pre_vt_boost,
+        learned_cooling_rate_c_per_h=learned_cooling_rate,
+        dhw_heat_rate_c_per_min=round(dhw_heat_rate, 3) if dhw_heat_rate is not None else None,
+        night_dhw_lead_min=preheat_lead_min if eff_night_mode == "auto" else None,
+        midday_dynamic_hours=midday_dynamic_hours,
+        defer_reason=defer_reason,
     )
