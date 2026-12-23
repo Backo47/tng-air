@@ -2370,7 +2370,6 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     end_utc,
                     entity_id,
                     no_attributes=True,
-                    minimal_response=False,
                 )
             )
             raw_states = (
@@ -2446,6 +2445,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             _LOGGER.warning(
                 "DHW 14-day history learning failed for %s: %s", hp_hash, err
             )
+            async with self._energy_lock_for(hp_hash):
+                state = self.get_energy_state(hp_hash)
+                if state.dhw_profile.total_days == 0:
+                    state.dhw_profile.last_history_scan_ts = (
+                        time.time() - DHW_HISTORY_RESCAN_S + 300.0
+                    )
 
     async def async_set_energy_enabled(self, hp_hash: str, enable: bool) -> None:
         """Enable/disable FVE + HDO optimization, saving/restoring boiler setpoint."""

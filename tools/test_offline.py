@@ -1132,6 +1132,18 @@ def main() -> None:
     # Legacy v1 profile triggers clean upgrade rescan (last_history_scan_ts=None)
     v1_rt = energy.DHWUsageProfile.from_dict({"weekday_hours": [0.0] * 24, "weekday_days": 5, "last_history_scan_ts": 1234.0})
     check("legacy v1 profile triggers auto rescan", v1_rt.last_history_scan_ts, None)
+    # Empty v2 profile (e.g. failed v0.14.2 scan) also resets last_history_scan_ts to None
+    empty_v2 = energy.DHWUsageProfile.from_dict(
+        {
+            "version": 2,
+            "weekday_slots": [0.0] * 96,
+            "weekend_slots": [0.0] * 96,
+            "weekday_days": 0,
+            "weekend_days": 0,
+            "last_history_scan_ts": 9999.0,
+        }
+    )
+    check("empty v2 profile triggers auto rescan", empty_v2.last_history_scan_ts, None)
 
     # Manual night DHW mode (fixed 21:00-06:00 regardless of learned profile)
     en_cfg_manual = energy.EnergyConfig(

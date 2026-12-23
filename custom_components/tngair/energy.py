@@ -327,18 +327,25 @@ class DHWUsageProfile:
                 if isinstance(s, (int, float)) and 0 <= int(s) < DHW_SLOTS_PER_DAY
             }
         )
+        weekday_days = max(0, int(data.get("weekday_days", 0)))
+        weekend_days = max(0, int(data.get("weekend_days", 0)))
+        # Force an immediate rescan when loading an empty profile (e.g. after a failed v0.14.2 scan).
+        last_scan_ts = (
+            float(data["last_history_scan_ts"])
+            if (
+                data.get("last_history_scan_ts") is not None
+                and (weekday_days > 0 or weekend_days > 0)
+            )
+            else None
+        )
         return cls(
             weekday_slots=_norm_slots(data.get("weekday_slots")),
             weekend_slots=_norm_slots(data.get("weekend_slots")),
-            weekday_days=max(0, int(data.get("weekday_days", 0))),
-            weekend_days=max(0, int(data.get("weekend_days", 0))),
+            weekday_days=weekday_days,
+            weekend_days=weekend_days,
             weekday_draws=max(0, int(data.get("weekday_draws", 0))),
             weekend_draws=max(0, int(data.get("weekend_draws", 0))),
-            last_history_scan_ts=(
-                float(data["last_history_scan_ts"])
-                if data.get("last_history_scan_ts") is not None
-                else None
-            ),
+            last_history_scan_ts=last_scan_ts,
             last_day_iso=(
                 str(data["last_day_iso"])
                 if data.get("last_day_iso") is not None
