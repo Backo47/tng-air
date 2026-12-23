@@ -1116,6 +1116,42 @@ def main() -> None:
     rt_dhw = energy.EnergyState.from_dict(en_s_night.to_dict()).dhw_profile
     check("DHWUsageProfile round-trip persistence", (rt_dhw.weekday_days, rt_dhw.weekend_days, rt_dhw.weekday_hours[21]), (5, 2, 1.0))
 
+    # Manual night DHW mode (fixed 21:00-06:00 regardless of learned profile)
+    en_cfg_manual = energy.EnergyConfig(
+        defer_enabled=False,
+        eco_boiler_temp=42,
+        night_dhw_mode="manual",
+        night_dhw_start_hour=21,
+        night_dhw_end_hour=6,
+        vt_battery_bypass_soc=0,
+    )
+    d_man_on = energy.evaluate_energy(
+        en_s_night,
+        en_cfg_manual,
+        energy.EnergyInputs(
+            now_ts=15000.0,
+            now_local=datetime(2026, 12, 15, 21, 15),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            sunny_day_expected=False,
+        ),
+    )
+    check("manual night DHW active at 21:15", (d_man_on.mode, d_man_on.night_dhw_mode, d_man_on.target_boiler_temp, d_man_on.night_dhw_window_weekday), ("night_dhw_eco", "manual", 42, "21:00-06:00"))
+    d_man_off = energy.evaluate_energy(
+        en_s_night,
+        en_cfg_manual,
+        energy.EnergyInputs(
+            now_ts=16000.0,
+            now_local=datetime(2026, 12, 16, 6, 5),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=42,
+            sunny_day_expected=False,
+        ),
+    )
+    check("manual night DHW restores 50 C at 06:05", (d_man_off.mode, d_man_off.target_boiler_temp), ("normal", 50))
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")

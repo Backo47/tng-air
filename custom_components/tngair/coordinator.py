@@ -86,6 +86,9 @@ from .const import (
     CONF_ENERGY_MIDDAY_START_HOUR,
     CONF_ENERGY_MIN_BATTERY_SOC,
     CONF_ENERGY_NIGHT_DHW_ENABLED,
+    CONF_ENERGY_NIGHT_DHW_END_HOUR,
+    CONF_ENERGY_NIGHT_DHW_MODE,
+    CONF_ENERGY_NIGHT_DHW_START_HOUR,
     CONF_ENERGY_PRE_VT_BOOST,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
@@ -125,6 +128,9 @@ from .const import (
     DEFAULT_ENERGY_MIDDAY_START_HOUR,
     DEFAULT_ENERGY_MIN_BATTERY_SOC,
     DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+    DEFAULT_ENERGY_NIGHT_DHW_END_HOUR,
+    DEFAULT_ENERGY_NIGHT_DHW_MODE,
+    DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
     DEFAULT_ENERGY_PRE_VT_BOOST,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
@@ -154,6 +160,7 @@ from .const import (
     MODE_HYBRID,
     MODE_LOCAL_OFFLINE,
     MODE_LOCAL_READ_CLOUD_WRITE,
+    NIGHT_DHW_MODE_AUTO,
     VACATION_STORE_VERSION,
 )
 from .local_server import LocalDiagnostics, TngAirLocalServer
@@ -2045,6 +2052,28 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     CONF_ENERGY_NIGHT_DHW_ENABLED, DEFAULT_ENERGY_NIGHT_DHW_ENABLED
                 )
             ),
+            night_dhw_mode=str(
+                self._opt_or_data(
+                    CONF_ENERGY_NIGHT_DHW_MODE,
+                    NIGHT_DHW_MODE_AUTO
+                    if self._opt_or_data(
+                        CONF_ENERGY_NIGHT_DHW_ENABLED, DEFAULT_ENERGY_NIGHT_DHW_ENABLED
+                    )
+                    else DEFAULT_ENERGY_NIGHT_DHW_MODE,
+                )
+            ),
+            night_dhw_start_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_NIGHT_DHW_START_HOUR,
+                    DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
+                )
+            ),
+            night_dhw_end_hour=int(
+                self._opt_or_data(
+                    CONF_ENERGY_NIGHT_DHW_END_HOUR,
+                    DEFAULT_ENERGY_NIGHT_DHW_END_HOUR,
+                )
+            ),
             midday_boiler_enabled=bool(
                 self._opt_or_data(
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
@@ -2563,7 +2592,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     state, now_ts, now_local, float(snap.current_boiler_temp)
                 )
 
-            if state.enabled and config.night_dhw_enabled:
+            if state.enabled and config.night_dhw_mode == NIGHT_DHW_MODE_AUTO:
                 last_scan = state.dhw_profile.last_history_scan_ts
                 if last_scan is None or (now_ts - last_scan) >= DHW_HISTORY_RESCAN_S:
                     state.dhw_profile.last_history_scan_ts = now_ts

@@ -59,6 +59,9 @@ from .const import (
     CONF_ENERGY_MIDDAY_START_HOUR,
     CONF_ENERGY_MIN_BATTERY_SOC,
     CONF_ENERGY_NIGHT_DHW_ENABLED,
+    CONF_ENERGY_NIGHT_DHW_END_HOUR,
+    CONF_ENERGY_NIGHT_DHW_MODE,
+    CONF_ENERGY_NIGHT_DHW_START_HOUR,
     CONF_ENERGY_PRE_VT_BOOST,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
@@ -99,6 +102,9 @@ from .const import (
     DEFAULT_ENERGY_MIDDAY_START_HOUR,
     DEFAULT_ENERGY_MIN_BATTERY_SOC,
     DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+    DEFAULT_ENERGY_NIGHT_DHW_END_HOUR,
+    DEFAULT_ENERGY_NIGHT_DHW_MODE,
+    DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
     DEFAULT_ENERGY_PRE_VT_BOOST,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
@@ -123,6 +129,9 @@ from .const import (
     MODE_HYBRID,
     MODE_LOCAL_OFFLINE,
     MODE_LOCAL_READ_CLOUD_WRITE,
+    NIGHT_DHW_MODE_AUTO,
+    NIGHT_DHW_MODE_OFF,
+    NIGHT_DHW_MODES,
 )
 
 from .energy import parse_time_windows
@@ -710,11 +719,26 @@ class TngAirOptionsFlow(OptionsFlow):
                         user_input[CONF_ENERGY_DEFER_FALLBACK_HOUR]
                     ),
                     CONF_ENERGY_ECO_BOILER_TEMP: eco_t,
-                    CONF_ENERGY_NIGHT_DHW_ENABLED: bool(
+                    CONF_ENERGY_NIGHT_DHW_MODE: str(
                         user_input.get(
-                            CONF_ENERGY_NIGHT_DHW_ENABLED,
-                            DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+                            CONF_ENERGY_NIGHT_DHW_MODE,
+                            DEFAULT_ENERGY_NIGHT_DHW_MODE,
                         )
+                    ),
+                    CONF_ENERGY_NIGHT_DHW_ENABLED: (
+                        str(
+                            user_input.get(
+                                CONF_ENERGY_NIGHT_DHW_MODE,
+                                DEFAULT_ENERGY_NIGHT_DHW_MODE,
+                            )
+                        )
+                        != NIGHT_DHW_MODE_OFF
+                    ),
+                    CONF_ENERGY_NIGHT_DHW_START_HOUR: int(
+                        user_input[CONF_ENERGY_NIGHT_DHW_START_HOUR]
+                    ),
+                    CONF_ENERGY_NIGHT_DHW_END_HOUR: int(
+                        user_input[CONF_ENERGY_NIGHT_DHW_END_HOUR]
                     ),
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED: midday_enabled,
                     CONF_ENERGY_MIDDAY_START_HOUR: midday_start,
@@ -934,14 +958,59 @@ class TngAirOptionsFlow(OptionsFlow):
                     )
                 ),
                 vol.Required(
-                    CONF_ENERGY_NIGHT_DHW_ENABLED,
-                    default=bool(
+                    CONF_ENERGY_NIGHT_DHW_MODE,
+                    default=str(
                         self._cur(
-                            CONF_ENERGY_NIGHT_DHW_ENABLED,
-                            DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+                            CONF_ENERGY_NIGHT_DHW_MODE,
+                            NIGHT_DHW_MODE_AUTO
+                            if self._cur(
+                                CONF_ENERGY_NIGHT_DHW_ENABLED,
+                                DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+                            )
+                            else DEFAULT_ENERGY_NIGHT_DHW_MODE,
                         )
                     ),
-                ): bool,
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(NIGHT_DHW_MODES),
+                        mode=SelectSelectorMode.DROPDOWN,
+                        translation_key=CONF_ENERGY_NIGHT_DHW_MODE,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_NIGHT_DHW_START_HOUR,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_NIGHT_DHW_START_HOUR,
+                            DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=18,
+                        max=23,
+                        step=1,
+                        unit_of_measurement="h",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ENERGY_NIGHT_DHW_END_HOUR,
+                    default=int(
+                        self._cur(
+                            CONF_ENERGY_NIGHT_DHW_END_HOUR,
+                            DEFAULT_ENERGY_NIGHT_DHW_END_HOUR,
+                        )
+                    ),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=4,
+                        max=10,
+                        step=1,
+                        unit_of_measurement="h",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
                 vol.Required(
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
                     default=bool(

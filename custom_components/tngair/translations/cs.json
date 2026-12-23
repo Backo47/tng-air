@@ -91,6 +91,13 @@
         "balanced": "Vyvážená (doporučeno)",
         "responsive": "Rychlá (svižná reakce)"
       }
+    },
+    "energy_night_dhw_mode": {
+      "options": {
+        "off": "Vypnuto",
+        "auto": "Samoučení z historie odběrů (doporučeno)",
+        "manual": "Manuální (pevně nastavené hodiny)"
+      }
     }
   },
   "entity": {
@@ -364,7 +371,9 @@
           "energy_defer_start_hour": "Začátek večerního odkladu bojleru (hodina)",
           "energy_defer_fallback_hour": "Dopolední pojistka — nejpozdější návrat na běžnou teplotu",
           "energy_eco_boiler_temp": "Úsporné minimum bojleru (odklad / noc / VT)",
-          "energy_night_dhw_enabled": "Samoučící noční útlum bojleru TUV (z historie odběrů)",
+          "energy_night_dhw_mode": "Noční útlum bojleru TUV",
+          "energy_night_dhw_start_hour": "Začátek nočního útlumu TUV (manuální režim)",
+          "energy_night_dhw_end_hour": "Konec nočního útlumu TUV (manuální režim)",
           "energy_midday_boiler_enabled": "Preferovat polední dohřev bojleru (nejvyšší COP)",
           "energy_midday_start_hour": "Polední dohřev bojleru — začátek (hodina)",
           "energy_midday_end_hour": "Polední dohřev bojleru — konec (hodina)",
@@ -388,7 +397,9 @@
           "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici.",
           "energy_defer_enabled": "Využívá entitu počasí z nastavení Adaptivního ekvitermu. Pokud má být další den slunečno, večer sníží cíl bojleru na úsporné minimum.",
           "energy_defer_fallback_hour": "Pokud do této hodiny nezačne FVE dodávat přebytky, bojler se automaticky vrátí na běžnou teplotu.",
-          "energy_night_dhw_enabled": "Z posledních 14 dnů teploty bojleru se sám naučí, kdy rodina večer přestává a ráno začíná čerpat teplou vodu (zvlášť Po–Pá a So–Ne), v noci sníží cíl na úsporné minimum a ráno včas dohřeje před první sprchou i před ranním VT.",
+          "energy_night_dhw_mode": "V noci sníží cíl bojleru na úsporné minimum a ráno včas dohřeje. V režimu Samoučení čte posledních 14 dnů teploty bojleru (zvlášť Po–Pá a So–Ne), v Manuálním režimu používá přesně hodiny níže.",
+          "energy_night_dhw_start_hour": "Použije se jen při volbě Manuální režim (večerní hodina snížení na úsporné minimum).",
+          "energy_night_dhw_end_hour": "Použije se jen při volbě Manuální režim (ranní hodina návratu na běžnou teplotu bojleru).",
           "energy_midday_boiler_enabled": "V nejteplejších poledních hodinách (NT) dočasně navýší cíl bojleru o pár stupňů, aby se dohřál s nejlepším COP místo v nočním mrazu.",
           "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT níže.",
           "energy_hdo_vt_schedule": "Čárkou oddělené intervaly vysokého tarifu (např. 7-8,12-13,17-18,20-21). Ponechte prázdné pro vypnutí HDO.",

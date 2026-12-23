@@ -171,7 +171,10 @@ class EnergyConfig:
     defer_start_hour: int = 22
     defer_fallback_hour: int = 11
     eco_boiler_temp: int = 42
-    night_dhw_enabled: bool = False
+    night_dhw_enabled: bool = False  # legacy flag; mapped to "auto" if mode == "off"
+    night_dhw_mode: str = "off"  # "off" | "auto" | "manual"
+    night_dhw_start_hour: int = 22
+    night_dhw_end_hour: int = 5
 
     midday_boiler_enabled: bool = False
     midday_start_hour: int = 12
@@ -231,6 +234,7 @@ class EnergyDecision:
     battery_vt_bypass: bool = False
     vt_pause_blocked_reason: str | None = None
     sunny_day_expected: bool | None = None
+    night_dhw_mode: str = "off"
     night_dhw_active: bool = False
     night_dhw_end_hour: int | None = None
     night_dhw_window_weekday: str | None = None
@@ -746,12 +750,31 @@ def evaluate_energy(
         and inputs.sunny_day_expected is True
     )
 
-    wk_start, wk_end, wk_learned = compute_night_dhw_window(
-        state.dhw_profile, False, vt_windows
+    eff_night_mode = (
+        config.night_dhw_mode
+        if config.night_dhw_mode in ("off", "auto", "manual")
+        else "off"
     )
-    we_start, we_end, we_learned = compute_night_dhw_window(
-        state.dhw_profile, True, vt_windows
-    )
+    if eff_night_mode == "off" and config.night_dhw_enabled:
+        eff_night_mode = "auto"
+
+    if eff_night_mode == "manual":
+        wk_start = we_start = int(_clamp(config.night_dhw_start_hour, 18, 23))
+        wk_end = we_end = int(_clamp(config.night_dhw_end_hour, 4, 10))
+        night_dhw_learned = False
+    elif eff_night_mode == "auto":
+        wk_start, wk_end, wk_learned = compute_night_dhw_window(
+            state.dhw_profile, False, vt_windows
+        )
+        we_start, we_end, we_learned = compute_night_dhw_window(
+            state.dhw_profile, True, vt_windows
+        )
+        night_dhw_learned = wk_learned or we_learned
+    else:
+        wk_start, wk_end = DHW_DEFAULT_WEEKDAY_WINDOW
+        we_start, we_end = DHW_DEFAULT_WEEKEND_WINDOW
+        night_dhw_learned = False
+
     is_weekend_now = inputs.now_local.weekday() >= 5
     cur_night_start = we_start if is_weekend_now else wk_start
     cur_night_end = we_end if is_weekend_now else wk_end
@@ -759,14 +782,13 @@ def evaluate_energy(
         inputs.now_local.hour >= cur_night_start
         or inputs.now_local.hour < cur_night_end
     )
-    night_dhw_active = config.night_dhw_enabled and in_night_dhw_span
+    night_dhw_active = eff_night_mode != "off" and in_night_dhw_span
     night_dhw_window_weekday = (
-        format_hour_window(wk_start, wk_end) if config.night_dhw_enabled else None
+        format_hour_window(wk_start, wk_end) if eff_night_mode != "off" else None
     )
     night_dhw_window_weekend = (
-        format_hour_window(we_start, we_end) if config.night_dhw_enabled else None
+        format_hour_window(we_start, we_end) if eff_night_mode != "off" else None
     )
-    night_dhw_learned = wk_learned or we_learned
 
     in_midday_span = is_in_deferral_window(
         inputs.now_local.hour, config.midday_start_hour, config.midday_end_hour
@@ -985,8 +1007,9 @@ def evaluate_energy(
         battery_vt_bypass=battery_vt_bypass,
         vt_pause_blocked_reason=vt_pause_blocked_reason,
         sunny_day_expected=inputs.sunny_day_expected,
+        night_dhw_mode=eff_night_mode,
         night_dhw_active=night_dhw_active,
-        night_dhw_end_hour=cur_night_end if config.night_dhw_enabled else None,
+        night_dhw_end_hour=cur_night_end if eff_night_mode != "off" else None,
         night_dhw_window_weekday=night_dhw_window_weekday,
         night_dhw_window_weekend=night_dhw_window_weekend,
         night_dhw_learned=night_dhw_learned,

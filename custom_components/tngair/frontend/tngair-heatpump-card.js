@@ -138,6 +138,7 @@ const I18N = {
     energy_tag_night_dhw_split: "🌙 Noc TUV: Po–Pá {wk} · So–Ne {we} ({src})",
     energy_night_src_learned: "naučeno",
     energy_night_src_default: "výchozí",
+    energy_night_src_manual: "manuální",
     energy_tag_boiler_paused: "Bojler ve VT vypnut",
     energy_tag_heating_paused: "Topení ve VT pozastaveno",
     energy_tag_vt_guard_outdoor: "Pauza topení blokována (mráz)",
@@ -291,6 +292,7 @@ const I18N = {
     energy_tag_night_dhw_split: "🌙 Night DHW: Mon–Fri {wk} · Sat–Sun {we} ({src})",
     energy_night_src_learned: "learned",
     energy_night_src_default: "default",
+    energy_night_src_manual: "manual",
     energy_tag_boiler_paused: "Boiler paused in VT",
     energy_tag_heating_paused: "Heating paused in VT",
     energy_tag_vt_guard_outdoor: "Heating pause blocked (frost)",
@@ -1942,10 +1944,13 @@ class TngAirHeatPumpCard extends HTMLElement {
       metaPills.push(t(lang, "energy_bat", { soc: Math.round(Number(a.battery_soc)) }));
     }
     if (a.night_dhw_enabled && a.night_dhw_window_weekday) {
-      const src = t(
-        lang,
-        a.night_dhw_learned ? "energy_night_src_learned" : "energy_night_src_default"
-      );
+      const srcKey =
+        a.night_dhw_mode === "manual"
+          ? "energy_night_src_manual"
+          : a.night_dhw_learned
+            ? "energy_night_src_learned"
+            : "energy_night_src_default";
+      const src = t(lang, srcKey);
       if (
         a.night_dhw_window_weekend &&
         a.night_dhw_window_weekend !== a.night_dhw_window_weekday
