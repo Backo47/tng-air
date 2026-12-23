@@ -128,7 +128,7 @@ const I18N = {
     energy_title_paused_vacation: "✈ Optimalizace FVE / HDO pozastavena (Dovolená)",
     energy_title_normal: "☀ Optimalizace FVE / HDO aktivní",
     energy_sub_deferral: "Bojler odložen na {t} °C · pojistka nejpozději v {h}:00",
-    energy_sub_night_dhw: "Bojler snížen na {t} °C · ranní dohřev v {h}:00",
+    energy_sub_night_dhw: "Bojler snížen na {t} °C · ranní dohřev v {time}",
     energy_sub_surplus: "Bojler → {t} °C · topení {off} °C",
     energy_sub_vt: "Útlum topení {off} °C · bojler {t} °C",
     energy_sub_vt_bypass: "Baterie ≥ {soc} % · čerpadlo bez VT omezení",
@@ -282,7 +282,7 @@ const I18N = {
     energy_title_paused_vacation: "✈ PV / HDO optimization paused (Vacation)",
     energy_title_normal: "☀ PV / HDO optimization active",
     energy_sub_deferral: "Boiler deferred to {t} °C · fallback at {h}:00",
-    energy_sub_night_dhw: "Boiler lowered to {t} °C · reheating at {h}:00",
+    energy_sub_night_dhw: "Boiler lowered to {t} °C · reheating at {time}",
     energy_sub_surplus: "Boiler → {t} °C · heating {off} °C",
     energy_sub_vt: "Heating setback {off} °C · boiler {t} °C",
     energy_sub_vt_bypass: "Battery ≥ {soc}% · no VT restriction",
@@ -1885,7 +1885,7 @@ class TngAirHeatPumpCard extends HTMLElement {
     } else if (mode === "night_dhw_eco") {
       subtitle = t(lang, "energy_sub_night_dhw", {
         t: targetB,
-        h: a.night_dhw_end_hour ?? 5,
+        time: a.night_dhw_end_time ?? `${a.night_dhw_end_hour ?? 5}:00`,
       });
     } else if (mode === "solar_surplus") {
       subtitle = t(lang, "energy_sub_surplus", {

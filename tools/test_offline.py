@@ -1008,51 +1008,64 @@ def main() -> None:
     rt = energy.EnergyState.from_dict(en_s2.to_dict())
     check("EnergyState persists pause flags", (rt.paused_boiler_by_energy, rt.paused_heating_by_energy), (True, True))
 
-    # 9. Self-learning night DHW setback (v0.14.0)
-    print("\nSelf-learning night DHW setback (14d history analysis, weekday/weekend, HDO shift, live EMA):")
+    # 9. Self-learning night DHW setback (15-min slot resolution, v0.14.2)
+    print("\nSelf-learning night DHW setback (15-min slots, 1.0C drop, weekday/weekend, HDO shift, live EMA):")
     # Synthesize 7 days (5 weekdays: Mon-Fri Dec 7-11, 2 weekend days: Sat-Sun Dec 12-13, 2026)
-    # Weekdays: morning showers at 06:15, evening showers at 21:20 (no draws 22:00..05:59)
-    # Weekends: morning showers at 08:30, evening showers at 22:15 (no draws 23:00..07:59)
+    # Realistic user pattern:
+    # Weekdays: morning shower 08:50 (-1.1 C), evening shower 20:50 (-1.2 C)
+    # Weekends: morning shower 09:30 (-1.1 C), evening shower 21:05 (-1.1 C)
     dhw_samples = []
     for day_offset in range(7):
         day_num = 7 + day_offset  # Dec 7, 2026 is Monday (weekday=0)
         is_we = day_offset >= 5
-        m_hr, m_min = (8, 30) if is_we else (6, 15)
-        e_hr, e_min = (22, 15) if is_we else (21, 20)
-        # Passive gentle cooling through the night (0.2 C/h -> must NOT trigger draw)
+        m_hr, m_min = (9, 30) if is_we else (8, 50)
+        e_hr, e_min = (21, 5) if is_we else (20, 50)
+        # Passive gentle cooling through the night (0.1 C/h -> must NOT trigger draw)
         for h in range(24):
             t_base = 50.0 - 0.1 * (h % 4)
             dhw_samples.append((datetime(2026, 12, day_num, h, 0), t_base))
             if h == m_hr:
                 dhw_samples.append((datetime(2026, 12, day_num, h, m_min), 49.8))
-                dhw_samples.append((datetime(2026, 12, day_num, h, m_min + 5), 46.2))
+                dhw_samples.append((datetime(2026, 12, day_num, h, m_min + 4), 48.6))  # -1.2 C
             if h == e_hr:
                 dhw_samples.append((datetime(2026, 12, day_num, h, e_min), 49.5))
-                dhw_samples.append((datetime(2026, 12, day_num, h, e_min + 6), 45.0))
+                dhw_samples.append((datetime(2026, 12, day_num, h, e_min + 5), 48.2))  # -1.3 C
 
     prof = energy.analyze_dhw_history(dhw_samples, scan_ts=5000.0)
     check("DHW history weekday/weekend day counts", (prof.weekday_days, prof.weekend_days), (5, 2))
-    check("DHW history detects weekday 06h & 21h", (prof.weekday_hours[6], prof.weekday_hours[21], prof.weekday_hours[2]), (1.0, 1.0, 0.0))
-    check("DHW history detects weekend 08h & 22h", (prof.weekend_hours[8], prof.weekend_hours[22], prof.weekend_hours[6]), (1.0, 1.0, 0.0))
+    check("DHW history weekday/weekend draw counts", (prof.weekday_draws, prof.weekend_draws), (10, 4))
+    slot_0845 = 8 * 4 + 3  # 08:45..09:00
+    slot_2045 = 20 * 4 + 3  # 20:45..21:00
+    slot_0930 = 9 * 4 + 2  # 09:30..09:45
+    slot_2100 = 21 * 4 + 0  # 21:00..21:15
+    check("DHW detects weekday 08:45 & 20:45 slots", (prof.weekday_slots[slot_0845], prof.weekday_slots[slot_2045], prof.weekday_slots[8]), (1.0, 1.0, 0.0))
+    check("DHW detects weekend 09:30 & 21:00 slots", (prof.weekend_slots[slot_0930], prof.weekend_slots[slot_2100], prof.weekend_slots[slot_0845]), (1.0, 1.0, 0.0))
 
     wk_win = energy.compute_night_dhw_window(prof, is_weekend=False)
     we_win = energy.compute_night_dhw_window(prof, is_weekend=True)
-    check("DHW learned weekday window 22->05", wk_win, (22, 5, True))
-    check("DHW learned weekend window 23->07", we_win, (23, 7, True))
+    # 20:45 slot ends 21:00 + 15m margin = 21:15 (1275); 08:45 - 60m = 07:45 (465)
+    check("DHW learned weekday window 21:15->07:45", wk_win, (21 * 60 + 15, 7 * 60 + 45, True))
+    # 21:00 slot ends 21:15 + 15m margin = 21:30 (1290); 09:30 - 60m = 08:30 (510)
+    check("DHW learned weekend window 21:30->08:30", we_win, (21 * 60 + 30, 8 * 60 + 30, True))
 
-    # HDO shift: if 07:00-08:00 is VT, weekend reheat shifts 07 -> 06!
-    we_win_vt = energy.compute_night_dhw_window(
-        prof, is_weekend=True, vt_windows=energy.parse_time_windows("07:00-08:00")
+    # HDO smart shift: VT 07:00-08:00 overlaps 07:45, but 08:00..08:45 has >=45m NT -> moves cleanly to 08:00!
+    wk_win_vt_after = energy.compute_night_dhw_window(
+        prof, is_weekend=False, vt_windows=energy.parse_time_windows("07:00-08:00")
     )
-    check("DHW weekend reheat shifts before 07:00 VT", we_win_vt, (23, 6, True))
+    check("DHW weekday reheat waits for 08:00 NT end of VT (45m left)", wk_win_vt_after, (21 * 60 + 15, 8 * 60, True))
+    # If VT 07:30-08:30 leaves only 15m before 08:45 -> shifts earlier to 06:45 (45m of NT before 07:30 VT)!
+    wk_win_vt_before = energy.compute_night_dhw_window(
+        prof, is_weekend=False, vt_windows=energy.parse_time_windows("07:30-08:30")
+    )
+    check("DHW weekday reheat shifts before VT when <45m left", wk_win_vt_before, (21 * 60 + 15, 6 * 60 + 45, True))
 
-    # Evaluate energy mode at weekday 23:00 (cloudy) -> night_dhw_eco, boiler -> 42 C
+    # Evaluate energy mode at weekday 21:20 (cloudy) -> night_dhw_eco, boiler -> 42 C
     en_cfg_night = energy.EnergyConfig(
         defer_enabled=True,
         defer_start_hour=22,
         defer_fallback_hour=11,
         eco_boiler_temp=42,
-        night_dhw_enabled=True,
+        night_dhw_mode="auto",
         hdo_vt_schedule="07:00-08:00",
         vt_battery_bypass_soc=0,
     )
@@ -1066,55 +1079,59 @@ def main() -> None:
         en_cfg_night,
         energy.EnergyInputs(
             now_ts=10000.0,
-            now_local=datetime(2026, 12, 14, 23, 0),  # Monday 23:00
+            now_local=datetime(2026, 12, 14, 21, 20),  # Monday 21:20
             vacation_active=False,
             boiler_on=True,
             current_boiler_temp=50,
             sunny_day_expected=False,
         ),
     )
-    check("weekday 23:00 cloudy -> night_dhw_eco", (d_night.mode, d_night.target_boiler_temp, d_night.should_write_boiler), ("night_dhw_eco", 42, True))
-    check("weekday night window strings", (d_night.night_dhw_window_weekday, d_night.night_dhw_window_weekend, d_night.night_dhw_learned), ("22:00-05:00", "23:00-06:00", True))
+    check("weekday 21:20 cloudy -> night_dhw_eco", (d_night.mode, d_night.target_boiler_temp, d_night.should_write_boiler), ("night_dhw_eco", 42, True))
+    check("weekday 15-min window strings", (d_night.night_dhw_window_weekday, d_night.night_dhw_window_weekend, d_night.night_dhw_end_time, d_night.night_dhw_learned), ("21:15-08:00", "21:30-08:30", "08:00", True))
 
-    # Weekday 05:05 cloudy -> morning preheat back to 50 C (1h before 06:15 shower!)
+    # Weekday 08:05 cloudy -> morning preheat back to 50 C (45m before 08:50 shower!)
     d_morn_cloudy = energy.evaluate_energy(
         en_s_night,
         en_cfg_night,
         energy.EnergyInputs(
             now_ts=12000.0,
-            now_local=datetime(2026, 12, 15, 5, 5),  # Tuesday 05:05
+            now_local=datetime(2026, 12, 15, 8, 5),  # Tuesday 08:05
             vacation_active=False,
             boiler_on=True,
             current_boiler_temp=42,
             sunny_day_expected=False,
         ),
     )
-    check("weekday 05:05 cloudy -> restores 50 C", (d_morn_cloudy.mode, d_morn_cloudy.target_boiler_temp), ("normal", 50))
+    check("weekday 08:05 cloudy -> restores 50 C", (d_morn_cloudy.mode, d_morn_cloudy.target_boiler_temp), ("normal", 50))
 
-    # Weekday 05:05 sunny -> seamlessly hands off to solar_deferral (stays 42 C until PV/11:00)!
+    # Weekday 08:05 sunny -> seamlessly hands off to solar_deferral (stays 42 C until PV/11:00)!
     d_morn_sunny = energy.evaluate_energy(
         en_s_night,
         en_cfg_night,
         energy.EnergyInputs(
             now_ts=13000.0,
-            now_local=datetime(2026, 12, 15, 5, 5),
+            now_local=datetime(2026, 12, 15, 8, 5),
             vacation_active=False,
             boiler_on=True,
             current_boiler_temp=42,
             sunny_day_expected=True,
         ),
     )
-    check("weekday 05:05 sunny -> hands off to solar_deferral", (d_morn_sunny.mode, d_morn_sunny.target_boiler_temp), ("solar_deferral", 42))
+    check("weekday 08:05 sunny -> hands off to solar_deferral", (d_morn_sunny.mode, d_morn_sunny.target_boiler_temp), ("solar_deferral", 42))
 
     # Live incremental EMA sample detection & persistence round-trip
     live_s = energy.EnergyState(enabled=True)
-    energy.record_live_boiler_sample(live_s, 1000.0, datetime(2026, 12, 15, 20, 0), 50.0)
-    changed_draw = energy.record_live_boiler_sample(live_s, 1300.0, datetime(2026, 12, 15, 20, 5), 47.8)
-    check("live boiler drop >= 1.5C records draw hour 20", (changed_draw, live_s.dhw_profile.today_draw_hours), (True, [20]))
+    energy.record_live_boiler_sample(live_s, 1000.0, datetime(2026, 12, 15, 20, 20), 50.0)
+    changed_draw = energy.record_live_boiler_sample(live_s, 1300.0, datetime(2026, 12, 15, 20, 24), 48.8)
+    slot_2015 = 20 * 4 + 1
+    check("live boiler drop >= 1.0C records slot 20:15", (changed_draw, live_s.dhw_profile.today_draw_slots), (True, [slot_2015]))
     changed_roll = energy.record_live_boiler_sample(live_s, 90000.0, datetime(2026, 12, 16, 0, 5), 49.0)
-    check("midnight rollover updates weekday EMA", (changed_roll, live_s.dhw_profile.weekday_days, live_s.dhw_profile.weekday_hours[20]), (True, 1, 1.0))
+    check("midnight rollover updates weekday EMA", (changed_roll, live_s.dhw_profile.weekday_days, live_s.dhw_profile.weekday_slots[slot_2015]), (True, 1, 1.0))
     rt_dhw = energy.EnergyState.from_dict(en_s_night.to_dict()).dhw_profile
-    check("DHWUsageProfile round-trip persistence", (rt_dhw.weekday_days, rt_dhw.weekend_days, rt_dhw.weekday_hours[21]), (5, 2, 1.0))
+    check("DHWUsageProfile v2 round-trip persistence", (rt_dhw.weekday_days, rt_dhw.weekend_days, rt_dhw.weekday_slots[slot_2045], rt_dhw.weekday_draws), (5, 2, 1.0, 10))
+    # Legacy v1 profile triggers clean upgrade rescan (last_history_scan_ts=None)
+    v1_rt = energy.DHWUsageProfile.from_dict({"weekday_hours": [0.0] * 24, "weekday_days": 5, "last_history_scan_ts": 1234.0})
+    check("legacy v1 profile triggers auto rescan", v1_rt.last_history_scan_ts, None)
 
     # Manual night DHW mode (fixed 21:00-06:00 regardless of learned profile)
     en_cfg_manual = energy.EnergyConfig(

@@ -37,7 +37,7 @@ from .energy import (
     analyze_dhw_history,
     compute_night_dhw_window,
     evaluate_energy,
-    format_hour_window,
+    format_minute_window,
     parse_time_windows,
     record_live_boiler_sample,
 )
@@ -2357,27 +2357,34 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         try:
             from homeassistant.components.recorder import get_instance
             from homeassistant.components.recorder.history import (
-                get_significant_states,
+                state_changes_during_period,
             )
 
             end_utc = dt_util.utcnow()
             start_utc = end_utc - timedelta(days=14)
             recorder = get_instance(self.hass)
             history_map = await recorder.async_add_executor_job(
-                lambda: get_significant_states(
+                lambda: state_changes_during_period(
                     self.hass,
                     start_utc,
                     end_utc,
-                    [entity_id],
-                    significant_changes_only=False,
-                    minimal_response=True,
+                    entity_id,
                     no_attributes=True,
+                    minimal_response=False,
                 )
             )
-            raw_states = history_map.get(entity_id, []) if isinstance(history_map, dict) else []
+            raw_states = (
+                history_map.get(entity_id, [])
+                if isinstance(history_map, dict)
+                else []
+            )
             samples: list[tuple[datetime, float]] = []
             for st in raw_states:
-                raw_val = st.get("s") if isinstance(st, dict) else getattr(st, "state", None)
+                raw_val = (
+                    st.get("s")
+                    if isinstance(st, dict)
+                    else getattr(st, "state", None)
+                )
                 if raw_val in (None, "", "unknown", "unavailable", "none"):
                     continue
                 try:
@@ -2407,34 +2414,37 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
             async with self._energy_lock_for(hp_hash):
                 state = self.get_energy_state(hp_hash)
-                # Preserve any draw hours already observed live today.
                 if (
                     state.dhw_profile.last_day_iso == learned.last_day_iso
-                    and state.dhw_profile.today_draw_hours
+                    and state.dhw_profile.today_draw_slots
                 ):
-                    learned.today_draw_hours = sorted(
-                        set(learned.today_draw_hours)
-                        | set(state.dhw_profile.today_draw_hours)
+                    learned.today_draw_slots = sorted(
+                        set(learned.today_draw_slots)
+                        | set(state.dhw_profile.today_draw_slots)
                     )
                 state.dhw_profile = learned
                 await self._async_save_energy_state()
 
             cfg = self.get_energy_config()
             vt_w = parse_time_windows(cfg.hdo_vt_schedule)
-            wk_s, wk_e, _ = compute_night_dhw_window(learned, False, vt_w)
-            we_s, we_e, _ = compute_night_dhw_window(learned, True, vt_w)
+            wk_s, wk_e, wk_ok = compute_night_dhw_window(learned, False, vt_w)
+            we_s, we_e, we_ok = compute_night_dhw_window(learned, True, vt_w)
             _LOGGER.info(
-                "Learned DHW night setback for %s from 14d history (%d weekday / %d weekend days): weekday=%s, weekend=%s",
+                "Learned DHW night setback for %s from 14d history (%d samples, %d wd/%d we days, %d/%d draws, learned=%s): weekday=%s, weekend=%s",
                 hp_hash,
+                len(samples),
                 learned.weekday_days,
                 learned.weekend_days,
-                format_hour_window(wk_s, wk_e),
-                format_hour_window(we_s, we_e),
+                learned.weekday_draws,
+                learned.weekend_draws,
+                wk_ok or we_ok,
+                format_minute_window(wk_s, wk_e),
+                format_minute_window(we_s, we_e),
             )
-            self.async_update_listeners()
+            await self._async_evaluate_energy(hp_hash)
         except Exception as err:  # noqa: BLE001 - optional recorder component
-            _LOGGER.debug(
-                "DHW 14-day history learning skipped for %s: %s", hp_hash, err
+            _LOGGER.warning(
+                "DHW 14-day history learning failed for %s: %s", hp_hash, err
             )
 
     async def async_set_energy_enabled(self, hp_hash: str, enable: bool) -> None:

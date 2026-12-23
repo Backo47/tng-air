@@ -550,10 +550,13 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "night_dhw_mode": decision.night_dhw_mode,
                     "night_dhw_active": decision.night_dhw_active,
                     "night_dhw_end_hour": decision.night_dhw_end_hour,
+                    "night_dhw_end_time": decision.night_dhw_end_time,
                     "night_dhw_window_weekday": decision.night_dhw_window_weekday,
                     "night_dhw_window_weekend": decision.night_dhw_window_weekend,
                     "night_dhw_learned": decision.night_dhw_learned,
                     "night_dhw_days": decision.night_dhw_days,
+                    "night_dhw_draws_weekday": decision.night_dhw_draws_weekday,
+                    "night_dhw_draws_weekend": decision.night_dhw_draws_weekend,
                 }
             )
         return attrs

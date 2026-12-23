@@ -49,15 +49,19 @@ BOILER_WRITE_MIN_INTERVAL_S = 600.0  # Min 10 min between automatic boiler write
 PRE_VT_LOOKAHEAD_MIN = 60
 MAX_BOILER_TEMP_C = 60
 
-# Self-learning night DHW setback constants.
-DHW_DRAW_DROP_C = 1.5  # Min boiler temp drop within window to count as real draw.
+# Self-learning night DHW setback constants (15-minute slot resolution).
+DHW_SLOTS_PER_DAY = 96  # 96 × 15-minute slots per day (00:00 .. 23:45).
+DHW_SLOT_MINUTES = 15
+DHW_DRAW_DROP_C = 1.0  # Min boiler temp drop within 15 min to count as real draw.
 DHW_DRAW_WINDOW_S = 900.0  # 15-minute rolling window for sharp draw detection.
 DHW_MAX_GAP_S = 1800.0  # Ignore gaps > 30 min when scanning history.
-DHW_ACTIVE_HOUR_PROB = 0.15  # Hour counts as active if draws happen on >= 15% of days.
+DHW_ACTIVE_SLOT_PROB = 0.15  # 30-min neighborhood draw probability threshold.
 DHW_MIN_LEARN_DAYS = 3  # Min weekday samples before switching from defaults.
 DHW_MIN_WEEKEND_DAYS = 2  # Min weekend samples before separate weekend window.
-DHW_DEFAULT_WEEKDAY_WINDOW = (22, 5)
-DHW_DEFAULT_WEEKEND_WINDOW = (23, 6)
+DHW_PREHEAT_LEAD_MIN = 60  # Start reheating 60 min before first morning draw.
+DHW_MIN_POST_VT_PREHEAT_MIN = 45  # Min NT minutes after VT before morning draw.
+DHW_DEFAULT_WEEKDAY_WINDOW_MIN = (22 * 60, 5 * 60)
+DHW_DEFAULT_WEEKEND_WINDOW_MIN = (23 * 60, 6 * 60)
 DHW_HISTORY_RESCAN_S = 86400.0  # Refresh from HA recorder once every 24 hours.
 
 
@@ -237,29 +241,49 @@ class EnergyDecision:
     night_dhw_mode: str = "off"
     night_dhw_active: bool = False
     night_dhw_end_hour: int | None = None
+    night_dhw_end_time: str | None = None
     night_dhw_window_weekday: str | None = None
     night_dhw_window_weekend: str | None = None
     night_dhw_learned: bool = False
     night_dhw_days: int = 0
+    night_dhw_draws_weekday: int = 0
+    night_dhw_draws_weekend: int = 0
+
+
+def format_minute_time(minute_of_day: int) -> str:
+    """Format minutes since midnight as ``'HH:MM'``."""
+    m = int(minute_of_day) % 1440
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def format_minute_window(start_min: int, end_min: int) -> str:
+    """Format an overnight minute window such as ``'21:15-07:45'``."""
+    return f"{format_minute_time(start_min)}-{format_minute_time(end_min)}"
 
 
 def format_hour_window(start_hour: int, end_hour: int) -> str:
     """Format an overnight hour window such as ``'22:00-05:00'``."""
-    return f"{int(start_hour) % 24:02d}:00-{int(end_hour) % 24:02d}:00"
+    return format_minute_window(int(start_hour) * 60, int(end_hour) * 60)
+
+
+def _dt_to_slot(dt_local: datetime) -> int:
+    return (dt_local.hour * 60 + dt_local.minute) // DHW_SLOT_MINUTES
 
 
 @dataclass
 class DHWUsageProfile:
-    """Self-learned hourly DHW draw probability profile (weekday vs. weekend)."""
+    """Self-learned 15-minute DHW draw probability profile (weekday vs. weekend)."""
 
-    weekday_hours: list[float] = field(default_factory=lambda: [0.0] * 24)
-    weekend_hours: list[float] = field(default_factory=lambda: [0.0] * 24)
+    weekday_slots: list[float] = field(default_factory=lambda: [0.0] * DHW_SLOTS_PER_DAY)
+    weekend_slots: list[float] = field(default_factory=lambda: [0.0] * DHW_SLOTS_PER_DAY)
     weekday_days: int = 0
     weekend_days: int = 0
+    weekday_draws: int = 0
+    weekend_draws: int = 0
     last_history_scan_ts: float | None = None
     last_day_iso: str | None = None
     last_day_weekend: bool = False
-    today_draw_hours: list[int] = field(default_factory=list)
+    today_draw_slots: list[int] = field(default_factory=list)
 
     @property
     def total_days(self) -> int:
@@ -267,35 +291,49 @@ class DHWUsageProfile:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "weekday_hours": [round(float(x), 4) for x in self.weekday_hours[:24]],
-            "weekend_hours": [round(float(x), 4) for x in self.weekend_hours[:24]],
+            "version": 2,
+            "weekday_slots": [round(float(x), 4) for x in self.weekday_slots[:DHW_SLOTS_PER_DAY]],
+            "weekend_slots": [round(float(x), 4) for x in self.weekend_slots[:DHW_SLOTS_PER_DAY]],
             "weekday_days": int(self.weekday_days),
             "weekend_days": int(self.weekend_days),
+            "weekday_draws": int(self.weekday_draws),
+            "weekend_draws": int(self.weekend_draws),
             "last_history_scan_ts": self.last_history_scan_ts,
             "last_day_iso": self.last_day_iso,
             "last_day_weekend": bool(self.last_day_weekend),
-            "today_draw_hours": sorted({int(h) for h in self.today_draw_hours if 0 <= int(h) <= 23}),
+            "today_draw_slots": sorted(
+                {int(s) for s in self.today_draw_slots if 0 <= int(s) < DHW_SLOTS_PER_DAY}
+            ),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> DHWUsageProfile:
         if not isinstance(data, dict):
             return cls()
+        # Force an immediate history rescan when upgrading from v1 (24h slots) to v2 (96×15m).
+        if data.get("version") != 2 or not isinstance(data.get("weekday_slots"), list):
+            return cls()
 
-        def _norm_hours(raw: Any) -> list[float]:
-            if isinstance(raw, list) and len(raw) == 24:
+        def _norm_slots(raw: Any) -> list[float]:
+            if isinstance(raw, list) and len(raw) == DHW_SLOTS_PER_DAY:
                 return [max(0.0, min(1.0, float(v))) for v in raw]
-            return [0.0] * 24
+            return [0.0] * DHW_SLOTS_PER_DAY
 
-        raw_today = data.get("today_draw_hours") or []
-        today_hours = sorted(
-            {int(h) for h in raw_today if isinstance(h, (int, float)) and 0 <= int(h) <= 23}
+        raw_today = data.get("today_draw_slots") or []
+        today_slots = sorted(
+            {
+                int(s)
+                for s in raw_today
+                if isinstance(s, (int, float)) and 0 <= int(s) < DHW_SLOTS_PER_DAY
+            }
         )
         return cls(
-            weekday_hours=_norm_hours(data.get("weekday_hours")),
-            weekend_hours=_norm_hours(data.get("weekend_hours")),
+            weekday_slots=_norm_slots(data.get("weekday_slots")),
+            weekend_slots=_norm_slots(data.get("weekend_slots")),
             weekday_days=max(0, int(data.get("weekday_days", 0))),
             weekend_days=max(0, int(data.get("weekend_days", 0))),
+            weekday_draws=max(0, int(data.get("weekday_draws", 0))),
+            weekend_draws=max(0, int(data.get("weekend_draws", 0))),
             last_history_scan_ts=(
                 float(data["last_history_scan_ts"])
                 if data.get("last_history_scan_ts") is not None
@@ -307,7 +345,7 @@ class DHWUsageProfile:
                 else None
             ),
             last_day_weekend=bool(data.get("last_day_weekend", False)),
-            today_draw_hours=today_hours,
+            today_draw_slots=today_slots,
         )
 
 
@@ -316,12 +354,12 @@ def analyze_dhw_history(
     *,
     scan_ts: float | None = None,
 ) -> DHWUsageProfile:
-    """Learn weekday & weekend hourly DHW draw probabilities from boiler temp history.
+    """Learn weekday & weekend 15-min DHW draw probabilities from boiler temp history.
 
-    Expects ``samples`` as ``(local_datetime, boiler_temp_c)`` sorted ascending.
-    A sharp drop ``>= DHW_DRAW_DROP_C`` within ``DHW_DRAW_WINDOW_S`` (15 min)
+    Expects ``samples`` as ``(local_datetime, boiler_temp_c)``.
+    A drop ``>= DHW_DRAW_DROP_C`` (1.0 °C) within ``DHW_DRAW_WINDOW_S`` (15 min)
     distinguishes active hot-water draw (shower/bath/washing) from slow passive
-    tank standby loss (~0.1-0.3 °C/h).
+    standby loss (~0.05-0.1 °C per 15 min).
     """
     if not samples:
         return DHWUsageProfile(last_history_scan_ts=scan_ts)
@@ -329,6 +367,8 @@ def analyze_dhw_history(
     ordered = sorted(samples, key=lambda item: item[0].timestamp())
     weekday_day_draws: dict[str, set[int]] = {}
     weekend_day_draws: dict[str, set[int]] = {}
+    weekday_draw_events = 0
+    weekend_draw_events = 0
 
     window: list[tuple[float, float]] = []
     prev_ts: float | None = None
@@ -349,9 +389,13 @@ def analyze_dhw_history(
         if window:
             peak_t = max(w_t for _, w_t in window)
             if (peak_t - temp) >= DHW_DRAW_DROP_C:
-                bucket[day_iso].add(dt_local.hour)
-                # Reset window peak after registering draw to avoid double-triggering
-                # across adjacent hours from a single long cooldown tail.
+                slot = _dt_to_slot(dt_local)
+                if slot not in bucket[day_iso]:
+                    bucket[day_iso].add(slot)
+                    if is_wknd:
+                        weekend_draw_events += 1
+                    else:
+                        weekday_draw_events += 1
                 window = [(ts, temp)]
                 continue
         window.append((ts, temp))
@@ -359,12 +403,12 @@ def analyze_dhw_history(
     def _aggregate(day_map: dict[str, set[int]]) -> tuple[list[float], int]:
         n_days = len(day_map)
         if n_days == 0:
-            return [0.0] * 24, 0
-        counts = [0] * 24
-        for hours in day_map.values():
-            for h in hours:
-                if 0 <= h <= 23:
-                    counts[h] += 1
+            return [0.0] * DHW_SLOTS_PER_DAY, 0
+        counts = [0] * DHW_SLOTS_PER_DAY
+        for slots in day_map.values():
+            for s in slots:
+                if 0 <= s < DHW_SLOTS_PER_DAY:
+                    counts[s] += 1
         return [round(c / n_days, 4) for c in counts], n_days
 
     wk_probs, wk_days = _aggregate(weekday_day_draws)
@@ -377,14 +421,16 @@ def analyze_dhw_history(
         (weekend_day_draws if last_wknd else weekday_day_draws).get(last_iso, set())
     )
     return DHWUsageProfile(
-        weekday_hours=wk_probs,
-        weekend_hours=we_probs,
+        weekday_slots=wk_probs,
+        weekend_slots=we_probs,
         weekday_days=wk_days,
         weekend_days=we_days,
+        weekday_draws=weekday_draw_events,
+        weekend_draws=weekend_draw_events,
         last_history_scan_ts=scan_ts,
         last_day_iso=last_iso,
         last_day_weekend=last_wknd,
-        today_draw_hours=today_draws,
+        today_draw_slots=today_draws,
     )
 
 
@@ -396,7 +442,7 @@ def record_live_boiler_sample(
 ) -> bool:
     """Incrementally update ``state.dhw_profile`` from live 1-minute boiler samples.
 
-    Returns True when persistent profile state changed (new draw hour or midnight rollover).
+    Returns True when persistent profile state changed (new draw slot or midnight rollover).
     """
     profile = state.dhw_profile
     changed = False
@@ -408,20 +454,19 @@ def record_live_boiler_sample(
         profile.last_day_weekend = is_wknd
         changed = True
     elif profile.last_day_iso != day_iso:
-        # Roll previous day's detected draw hours into the EMA hourly profile.
         if profile.last_day_weekend:
             profile.weekend_days = min(60, profile.weekend_days + 1)
             alpha = 1.0 / min(profile.weekend_days, 14)
-            target = profile.weekend_hours
+            target = profile.weekend_slots
         else:
             profile.weekday_days = min(60, profile.weekday_days + 1)
             alpha = 1.0 / min(profile.weekday_days, 14)
-            target = profile.weekday_hours
-        draws = set(profile.today_draw_hours)
-        for h in range(24):
-            obs = 1.0 if h in draws else 0.0
-            target[h] = round((1.0 - alpha) * target[h] + alpha * obs, 4)
-        profile.today_draw_hours = []
+            target = profile.weekday_slots
+        draws = set(profile.today_draw_slots)
+        for s in range(DHW_SLOTS_PER_DAY):
+            obs = 1.0 if s in draws else 0.0
+            target[s] = round((1.0 - alpha) * target[s] + alpha * obs, 4)
+        profile.today_draw_slots = []
         profile.last_day_iso = day_iso
         profile.last_day_weekend = is_wknd
         changed = True
@@ -435,9 +480,14 @@ def record_live_boiler_sample(
     if buf:
         peak_t = max(val for _, val in buf)
         if (peak_t - boiler_temp) >= DHW_DRAW_DROP_C:
-            if now_local.hour not in profile.today_draw_hours:
-                profile.today_draw_hours.append(now_local.hour)
-                profile.today_draw_hours.sort()
+            slot = _dt_to_slot(now_local)
+            if slot not in profile.today_draw_slots:
+                profile.today_draw_slots.append(slot)
+                profile.today_draw_slots.sort()
+                if is_wknd:
+                    profile.weekend_draws += 1
+                else:
+                    profile.weekday_draws += 1
                 changed = True
             buf[:] = [(now_ts, boiler_temp)]
             return changed
@@ -446,63 +496,99 @@ def record_live_boiler_sample(
     return changed
 
 
+def _slot_is_active(slots: list[float], idx: int) -> bool:
+    """True when ``idx`` has direct draws and >=15% density in its 30-min neighborhood."""
+    if slots[idx] <= 0.0:
+        return False
+    if slots[idx] >= DHW_ACTIVE_SLOT_PROB:
+        return True
+    prev_p = slots[idx - 1] if idx > 0 else 0.0
+    next_p = slots[idx + 1] if idx + 1 < DHW_SLOTS_PER_DAY else 0.0
+    return (slots[idx] + max(prev_p, next_p)) >= DHW_ACTIVE_SLOT_PROB
+
+
 def compute_night_dhw_window(
     profile: DHWUsageProfile,
     is_weekend: bool,
     vt_windows: list[tuple[int, int]] | None = None,
 ) -> tuple[int, int, bool]:
-    """Compute ``(start_hour, end_hour, learned)`` for the night DHW eco window.
+    """Compute ``(start_min, end_min, learned)`` in minutes since midnight (15-min steps).
 
-    - Evening start: 1 hour after the last active evening draw hour (18..23),
-      clamped to ``20..23`` (fallback 22 weekday / 23 weekend).
-    - Morning end: 1 hour BEFORE the first active morning draw hour (4..10) so
-      the heat pump has ~60 min to reheat the tank before the first shower,
-      clamped to ``4..9`` (fallback 5 weekday / 6 weekend).
-    - HDO awareness: if the calculated morning reheat hour overlaps a high-tariff
-      (VT) window, shift reheat 1 hour earlier into cheap low tariff (NT).
+    - Evening start: 15 min after the end of the last active evening slot
+      (18:00..23:45), clamped to ``19:30..23:30``.
+    - Morning end: 60 min BEFORE the first active morning slot (04:30..11:00)
+      so the boiler finishes reheating before the first shower, clamped to
+      ``04:00..10:00``.
+    - HDO awareness: if the morning reheat overlaps a high-tariff (VT) window,
+      prefers starting right when VT ends if >=45 min remain before the first
+      draw; otherwise shifts reheat ahead of VT into cheap NT.
+    - ``learned`` is True only when real evening or morning draws were detected.
     """
     default_start, default_end = (
-        DHW_DEFAULT_WEEKEND_WINDOW if is_weekend else DHW_DEFAULT_WEEKDAY_WINDOW
+        DHW_DEFAULT_WEEKEND_WINDOW_MIN if is_weekend else DHW_DEFAULT_WEEKDAY_WINDOW_MIN
     )
-    hours: list[float] | None = None
-    learned = False
+    slots: list[float] | None = None
     if is_weekend and profile.weekend_days >= DHW_MIN_WEEKEND_DAYS:
-        hours = profile.weekend_hours
-        learned = True
+        slots = profile.weekend_slots
     elif not is_weekend and profile.weekday_days >= DHW_MIN_LEARN_DAYS:
-        hours = profile.weekday_hours
-        learned = True
+        slots = profile.weekday_slots
     elif profile.weekday_days >= DHW_MIN_LEARN_DAYS:
-        # Weekend not enough days yet -> fall back to learned weekday pattern.
-        hours = profile.weekday_hours
-        learned = True
+        slots = profile.weekday_slots
 
-    if hours is None:
-        start_h, end_h = default_start, default_end
+    learned = False
+    first_morning_draw_min: int | None = None
+    if slots is None:
+        start_min, end_min = default_start, default_end
     else:
-        evening_active = [
-            h for h in range(18, 24) if hours[h] >= DHW_ACTIVE_HOUR_PROB
-        ]
+        # Evening window: slots 72..95 (18:00 .. 23:45)
+        evening_active = [s for s in range(72, 96) if _slot_is_active(slots, s)]
         if evening_active:
-            start_h = int(_clamp(max(evening_active) + 1, 20, 23))
+            # Last active slot ends at (s + 1) * 15; add 15 min settling margin -> (s + 2) * 15.
+            start_min = int(_clamp((max(evening_active) + 2) * DHW_SLOT_MINUTES, 19 * 60 + 30, 23 * 60 + 30))
+            learned = True
         else:
-            start_h = default_start
+            start_min = default_start
 
-        morning_active = [
-            h for h in range(4, 11) if hours[h] >= DHW_ACTIVE_HOUR_PROB
-        ]
+        # Morning window: slots 18..44 (04:30 .. 11:00)
+        morning_active = [s for s in range(18, 45) if _slot_is_active(slots, s)]
         if morning_active:
-            # Subtract 1 hour preheat buffer so boiler reaches target before first draw.
-            end_h = int(_clamp(min(morning_active) - 1, 4, 9))
+            first_morning_draw_min = min(morning_active) * DHW_SLOT_MINUTES
+            end_min = int(
+                _clamp(first_morning_draw_min - DHW_PREHEAT_LEAD_MIN, 4 * 60, 10 * 60)
+            )
+            learned = True
         else:
-            end_h = default_end
+            end_min = default_end
 
-    # Shift morning reheat earlier if the reheat hour itself falls into HDO VT.
-    if vt_windows:
-        while end_h > 4 and is_minute_in_windows(end_h * 60 + 30, vt_windows):
-            end_h -= 1
+    # HDO awareness: avoid starting morning boiler reheat inside a high-tariff window.
+    if vt_windows and (
+        is_minute_in_windows(end_min, vt_windows)
+        or is_minute_in_windows(end_min + 15, vt_windows)
+    ):
+        # First check if waiting until VT ends still leaves >= 45 min before first draw.
+        after_vt: int | None = None
+        for vt_s, vt_e in vt_windows:
+            if vt_s < vt_e and (
+                vt_s <= end_min < vt_e or vt_s <= (end_min + 15) < vt_e
+            ):
+                after_vt = vt_e
+                break
+        if (
+            after_vt is not None
+            and first_morning_draw_min is not None
+            and (first_morning_draw_min - after_vt) >= DHW_MIN_POST_VT_PREHEAT_MIN
+            and after_vt <= 10 * 60
+        ):
+            end_min = after_vt
+        else:
+            # Otherwise shift reheat earlier in 15-min steps so 45 min of NT precede VT.
+            while end_min > 4 * 60 and (
+                is_minute_in_windows(end_min, vt_windows)
+                or is_minute_in_windows(end_min + 30, vt_windows)
+            ):
+                end_min -= DHW_SLOT_MINUTES
 
-    return start_h, end_h, learned
+    return start_min, end_min, learned
 
 
 @dataclass
@@ -759,8 +845,8 @@ def evaluate_energy(
         eff_night_mode = "auto"
 
     if eff_night_mode == "manual":
-        wk_start = we_start = int(_clamp(config.night_dhw_start_hour, 18, 23))
-        wk_end = we_end = int(_clamp(config.night_dhw_end_hour, 4, 10))
+        wk_start = we_start = int(_clamp(config.night_dhw_start_hour, 18, 23)) * 60
+        wk_end = we_end = int(_clamp(config.night_dhw_end_hour, 4, 10)) * 60
         night_dhw_learned = False
     elif eff_night_mode == "auto":
         wk_start, wk_end, wk_learned = compute_night_dhw_window(
@@ -771,23 +857,22 @@ def evaluate_energy(
         )
         night_dhw_learned = wk_learned or we_learned
     else:
-        wk_start, wk_end = DHW_DEFAULT_WEEKDAY_WINDOW
-        we_start, we_end = DHW_DEFAULT_WEEKEND_WINDOW
+        wk_start, wk_end = DHW_DEFAULT_WEEKDAY_WINDOW_MIN
+        we_start, we_end = DHW_DEFAULT_WEEKEND_WINDOW_MIN
         night_dhw_learned = False
 
     is_weekend_now = inputs.now_local.weekday() >= 5
     cur_night_start = we_start if is_weekend_now else wk_start
     cur_night_end = we_end if is_weekend_now else wk_end
     in_night_dhw_span = (
-        inputs.now_local.hour >= cur_night_start
-        or inputs.now_local.hour < cur_night_end
+        minute_of_day >= cur_night_start or minute_of_day < cur_night_end
     )
     night_dhw_active = eff_night_mode != "off" and in_night_dhw_span
     night_dhw_window_weekday = (
-        format_hour_window(wk_start, wk_end) if eff_night_mode != "off" else None
+        format_minute_window(wk_start, wk_end) if eff_night_mode != "off" else None
     )
     night_dhw_window_weekend = (
-        format_hour_window(we_start, we_end) if eff_night_mode != "off" else None
+        format_minute_window(we_start, we_end) if eff_night_mode != "off" else None
     )
 
     in_midday_span = is_in_deferral_window(
@@ -1009,9 +1094,14 @@ def evaluate_energy(
         sunny_day_expected=inputs.sunny_day_expected,
         night_dhw_mode=eff_night_mode,
         night_dhw_active=night_dhw_active,
-        night_dhw_end_hour=cur_night_end if eff_night_mode != "off" else None,
+        night_dhw_end_hour=(cur_night_end // 60) if eff_night_mode != "off" else None,
+        night_dhw_end_time=(
+            format_minute_time(cur_night_end) if eff_night_mode != "off" else None
+        ),
         night_dhw_window_weekday=night_dhw_window_weekday,
         night_dhw_window_weekend=night_dhw_window_weekend,
         night_dhw_learned=night_dhw_learned,
         night_dhw_days=state.dhw_profile.total_days,
+        night_dhw_draws_weekday=state.dhw_profile.weekday_draws,
+        night_dhw_draws_weekend=state.dhw_profile.weekend_draws,
     )
