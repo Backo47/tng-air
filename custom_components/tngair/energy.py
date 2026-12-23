@@ -61,7 +61,7 @@ DHW_DRAW_DROP_C = 1.0  # Min boiler temp drop within 15 min to count as real dra
 DHW_DRAW_WINDOW_S = 900.0  # 15-minute rolling window for sharp draw detection.
 DHW_MAX_GAP_S = 1800.0  # Ignore gaps > 30 min when scanning history.
 DHW_ACTIVE_SLOT_PROB = 0.15  # 30-min neighborhood draw probability threshold.
-DHW_SMALL_SAMPLE_ACTIVE_PROB = 0.55  # Require repeatability when <=2 days available.
+DHW_MIN_SLOT_OCCURRENCES = 1.5  # Require >=2 draws in 30m window when >=2 days recorded.
 DHW_MIN_LEARN_DAYS = 3  # Min weekday samples before switching from defaults.
 DHW_MIN_WEEKEND_DAYS = 2  # Min weekend samples before separate weekend window.
 DHW_PREHEAT_LEAD_MIN = 60  # Start reheating 60 min before first morning draw.
@@ -584,7 +584,9 @@ def compute_night_dhw_window(
         start_min, end_min = default_start, default_end
     else:
         min_prob = (
-            DHW_SMALL_SAMPLE_ACTIVE_PROB if n_days <= 2 else DHW_ACTIVE_SLOT_PROB
+            max(DHW_ACTIVE_SLOT_PROB, DHW_MIN_SLOT_OCCURRENCES / n_days)
+            if n_days >= 2
+            else DHW_ACTIVE_SLOT_PROB
         )
         # Evening window: slots 72..95 (18:00 .. 23:45)
         evening_active = [

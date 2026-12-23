@@ -1490,6 +1490,20 @@ def main() -> None:
     we_prof = energy.DHWUsageProfile(weekend_slots=we_slots, weekend_days=2)
     check("weekend 1-of-2 outlier ignored, 2-day habit learned", energy.compute_night_dhw_window(we_prof, True), (23 * 60, 8 * 60 + 30, True))
 
+    # 3-day weekend case: isolated 05:00 (0.3333) rejected, clustered 07:45/08:00 & 20:45/21:00 learned -> 21:30-07:00
+    we3_slots = [0.0] * energy.DHW_SLOTS_PER_DAY
+    we3_slots[5 * 4] = 0.3333        # isolated 1/3 outlier at 05:00 -> ignored!
+    we3_slots[7 * 4 + 3] = 0.3333    # 07:45
+    we3_slots[8 * 4] = 0.3333        # 08:00 -> neighborhood 0.6666 >= 0.5 -> learned!
+    we3_slots[20 * 4 + 3] = 0.6667   # 20:45
+    we3_slots[21 * 4] = 0.6667       # 21:00 -> ends 21:15 + 15m = 21:30
+    we3_prof = energy.DHWUsageProfile(weekend_slots=we3_slots, weekend_days=3)
+    check(
+        "weekend 3-day isolated 05:00 outlier rejected, VT 06-07 shifts reheat to 07:00",
+        energy.compute_night_dhw_window(we3_prof, True, vt_windows=energy.parse_time_windows("06:00-07:00")),
+        (21 * 60 + 30, 7 * 60, True),
+    )
+
     wk_slots = [0.0] * energy.DHW_SLOTS_PER_DAY
     wk_slots[7 * 4 + 2] = 1.0        # 07:30 weekday morning draw -> base reheat 06:30
     wk_prof = energy.DHWUsageProfile(weekday_slots=wk_slots, weekday_days=5)
