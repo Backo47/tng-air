@@ -26,9 +26,11 @@ from .adaptive import (
     AdaptiveState,
     evaluate_adaptive,
     normalize_curve,
+    shift_curve,
 )
 from .energy import (
     DHW_HISTORY_RESCAN_S,
+    MANUAL_BOILER_TEMP_OVERRIDE_S,
     SUNNY_FORECAST_CONDITIONS,
     EnergyConfig,
     EnergyDecision,
@@ -1332,8 +1334,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
             snap = self.data.snapshots.get(hp_hash) if self.data else None
             thermostat_id = snap.raw.get("ThermostatId") if snap else None
+            energy_state = self.get_energy_state(hp_hash)
             need_basic = (
-                state.turn_off_boiler
+                (state.turn_off_boiler or energy_state.paused_boiler_by_energy)
                 if enable
                 else (state.saved_boiler_on is True)
                 or (override_heating_boost is not None)
@@ -1368,8 +1371,17 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                         state.saved_day_night_enabled = (
                             fresh_thermostat.day_night_enabled
                         )
-                    if fresh_basic is not None and state.saved_boiler_on is None:
-                        state.saved_boiler_on = fresh_basic.boiler_on
+                    if state.saved_boiler_on is None:
+                        if energy_state.paused_boiler_by_energy:
+                            state.saved_boiler_on = (
+                                energy_state.baseline_boiler_on
+                                if energy_state.baseline_boiler_on is not None
+                                else True
+                            )
+                            energy_state.paused_boiler_by_energy = False
+                            await self._async_save_energy_state()
+                        elif fresh_basic is not None:
+                            state.saved_boiler_on = fresh_basic.boiler_on
 
                     if fresh_thermostat is not None:
                         await self._async_with_reauth(
@@ -1474,12 +1486,22 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             basic = self.data.basic_settings.get(hp_hash) if self.data else None
 
             if enable:
+                energy_state = self.get_energy_state(hp_hash)
                 if thermostat is not None and state.saved_day_temp is None:
                     state.saved_day_temp = thermostat.day_temperature
                     state.saved_night_temp = thermostat.night_temperature
                     state.saved_day_night_enabled = thermostat.day_night_enabled
-                if basic is not None and state.saved_boiler_on is None:
-                    state.saved_boiler_on = basic.boiler_on
+                if state.saved_boiler_on is None:
+                    if energy_state.paused_boiler_by_energy:
+                        state.saved_boiler_on = (
+                            energy_state.baseline_boiler_on
+                            if energy_state.baseline_boiler_on is not None
+                            else True
+                        )
+                        energy_state.paused_boiler_by_energy = False
+                        await self._async_save_energy_state()
+                    elif basic is not None:
+                        state.saved_boiler_on = basic.boiler_on
 
                 boiler_off = (
                     False
@@ -1603,12 +1625,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             return None
         basic = src.basic_settings.get(hp_hash)
         snap = src.snapshots.get(hp_hash)
-        if basic and basic.equitherm_curve:
+        if basic and basic.equit_curve == EQUIT_CURVE_CUSTOM and basic.equitherm_curve:
             norm = normalize_curve(basic.equitherm_curve)
             if norm is not None:
                 return norm
         if snap and snap.equitherm_curve:
-            return normalize_curve(snap.equitherm_curve)
+            norm = normalize_curve(snap.equitherm_curve)
+            if norm is not None:
+                return norm
+        if basic and basic.equitherm_curve:
+            return normalize_curve(basic.equitherm_curve)
         return None
 
     def _sync_adaptive_baseline_from_manual_edit(
@@ -1618,7 +1644,20 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         state = self._adaptive.get(hp_hash)
         if state is None or not state.enabled:
             return
+        cur_off = state.last_applied_offset or 0
+        cfg = self.get_adaptive_config()
         base = dict(state.baseline_curve or self._current_pump_curve(hp_hash) or {})
+        displayed = (
+            shift_curve(
+                state.baseline_curve,
+                cur_off,
+                min_water_temp=cfg.min_water_temp,
+                max_water_temp=cfg.max_water_temp,
+            )
+            if state.baseline_curve is not None and cur_off != 0
+            else None
+        )
+        edited_any = False
         for opt_key, short in (
             ("equitherm_p20", "P20"),
             ("equitherm_p10", "P10"),
@@ -1627,19 +1666,27 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             ("equitherm_m20", "M20"),
         ):
             val = overrides.get(opt_key)
-            if val is not None:
-                base[short] = int(round(float(val)))
+            if val is None:
+                continue
+            int_val = int(round(float(val)))
+            if displayed is not None and int_val == displayed[short]:
+                continue
+            base[short] = max(15, min(55, int_val - cur_off))
+            edited_any = True
+        if not edited_any:
+            return
         norm = normalize_curve(base)
         if norm is not None:
             state.baseline_curve = norm
             state.integral = 0.0
             state.steady_minutes = 0.0
-            state.last_applied_offset = 0
+            state.last_applied_offset = cur_off
             state.last_write_ts = time.time()
             self.hass.async_create_task(self._async_save_adaptive_state())
             _LOGGER.info(
-                "Updated adaptive baseline curve for %s from manual edit: %s",
+                "Updated adaptive baseline curve for %s from manual edit (offset=%+d): %s",
                 hp_hash,
+                cur_off,
                 norm,
             )
 
@@ -1772,28 +1819,40 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 return
 
             if enable:
-                cur_curve = self._current_pump_curve(hp_hash)
-                if cur_curve is None:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN, translation_key="not_loaded"
+                if state.restore_pending and state.baseline_curve is not None:
+                    # Keep the original pre-adaptive baseline after a failed restore.
+                    _LOGGER.info(
+                        "Re-enabled adaptive equitherm for %s keeping saved baseline=%s",
+                        hp_hash,
+                        state.baseline_curve,
                     )
-                state.baseline_curve = dict(cur_curve)
+                else:
+                    cur_curve = self._current_pump_curve(hp_hash)
+                    if cur_curve is None:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN, translation_key="not_loaded"
+                        )
+                    state.baseline_curve = dict(cur_curve)
+                    _LOGGER.info(
+                        "Enabled adaptive equitherm for %s (saved baseline=%s)",
+                        hp_hash,
+                        state.baseline_curve,
+                    )
                 state.enabled = True
+                state.restore_pending = False
+                state.last_energy_offset = 0.0
                 state.last_eval_ts = time.time()
                 state.last_write_ts = None
                 state.steady_minutes = 0.0
                 await self._async_save_adaptive_state()
-                _LOGGER.info(
-                    "Enabled adaptive equitherm for %s (saved baseline=%s)",
-                    hp_hash,
-                    state.baseline_curve,
-                )
             else:
                 baseline = dict(state.baseline_curve) if state.baseline_curve else None
                 state.enabled = False
                 state.last_applied_offset = None
+                state.last_energy_offset = 0.0
                 state.last_eval_ts = None
                 state.steady_minutes = 0.0
+                state.restore_pending = False
                 await self._async_save_adaptive_state()
                 _LOGGER.info(
                     "Disabled adaptive equitherm for %s (restoring baseline=%s)",
@@ -1812,6 +1871,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                             equitherm_m20=baseline["M20"],
                         )
                     except HomeAssistantError as err:
+                        state.restore_pending = True
                         _LOGGER.warning(
                             "Could not immediately restore baseline curve for %s: %s",
                             hp_hash,
@@ -1919,6 +1979,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 vacation_active=self.get_vacation_state(hp_hash).active,
                 boiler_heating_now=boiler_heating_now,
                 defrost_active=bool(telemetry.defrost_active) if telemetry is not None else False,
+                heating_boost=bool(basic.heating_boost) if basic is not None else False,
                 room_temp=room_temp,
                 target_room_temp=target_room,
                 outdoor_temp=outdoor_temp,
@@ -1949,6 +2010,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                         equitherm_m20=decision.target_curve["M20"],
                     )
                     state.last_applied_offset = decision.applied_offset
+                    state.last_energy_offset = decision.energy_term
                     state.last_write_ts = inputs.now_ts
                     wrote = True
                     _LOGGER.info(
@@ -2178,11 +2240,28 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
     def _sync_energy_baseline_from_manual_edit(
         self, hp_hash: str, boiler_temp: int
     ) -> None:
-        """Adopt a manual boiler temperature change as the new energy baseline."""
+        """Adopt manual boiler setpoint as baseline, or hold override during eco/solar/VT."""
         state = self._energy.get(hp_hash)
         if state is None or not state.enabled:
             return
+        cur_dec = self._energy_decisions.get(hp_hash)
+        cur_mode = cur_dec.mode if cur_dec else "normal"
+        if cur_mode in ("night_dhw_eco", "solar_deferral", "high_tariff", "solar_surplus"):
+            state.manual_boiler_temp_override_mode = cur_mode
+            state.manual_boiler_temp_override_until = (
+                time.time() + MANUAL_BOILER_TEMP_OVERRIDE_S
+            )
+            _LOGGER.info(
+                "Holding manual boiler temp %s °C for %s during %s (baseline remains %s °C)",
+                boiler_temp,
+                hp_hash,
+                cur_mode,
+                state.baseline_boiler_temp,
+            )
+            return
         state.baseline_boiler_temp = int(boiler_temp)
+        state.manual_boiler_temp_override_mode = None
+        state.manual_boiler_temp_override_until = None
         state.last_boiler_write_ts = time.time()
         self.hass.async_create_task(self._async_save_energy_state())
         _LOGGER.info(
@@ -2202,14 +2281,24 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         state = self._energy.get(hp_hash)
         if state is None or not state.enabled:
             return
+        cur_dec = self._energy_decisions.get(hp_hash)
+        in_vt = cur_dec is not None and cur_dec.mode == "high_tariff"
         changed = False
         if boiler_on is not None:
             state.baseline_boiler_on = bool(boiler_on)
             state.paused_boiler_by_energy = False
+            if boiler_on is True and in_vt:
+                state.manual_vt_boiler_override = True
+            elif boiler_on is False:
+                state.manual_vt_boiler_override = False
             changed = True
         if heating_on is not None:
             state.baseline_heating_on = bool(heating_on)
             state.paused_heating_by_energy = False
+            if heating_on is True and in_vt:
+                state.manual_vt_heating_override = True
+            elif heating_on is False:
+                state.manual_vt_heating_override = False
             changed = True
         if changed:
             self.hass.async_create_task(self._async_save_energy_state())
@@ -2461,14 +2550,23 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             basic = self.data.basic_settings.get(hp_hash) if self.data else None
             if enable:
                 if basic is not None:
-                    if basic.boiler_temp is not None:
-                        state.baseline_boiler_temp = int(round(basic.boiler_temp))
+                    if not (state.restore_pending and state.baseline_boiler_temp is not None):
+                        if basic.boiler_temp is not None:
+                            state.baseline_boiler_temp = int(round(basic.boiler_temp))
                     state.baseline_boiler_on = bool(basic.boiler_on)
                     state.baseline_heating_on = bool(basic.heating_on)
                 state.enabled = True
+                state.restore_pending = False
                 state.paused_boiler_by_energy = False
                 state.paused_heating_by_energy = False
                 state.vt_bypass_active = False
+                state.vt_boiler_guard_active = False
+                state.vt_outdoor_guard_active = False
+                state.vt_room_guard_active = False
+                state.manual_vt_boiler_override = False
+                state.manual_vt_heating_override = False
+                state.manual_boiler_temp_override_mode = None
+                state.manual_boiler_temp_override_until = None
                 state.last_boiler_write_ts = None
                 await self._async_save_energy_state()
                 _LOGGER.info(
@@ -2508,8 +2606,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.vt_bypass_active = False
                 state.paused_boiler_by_energy = False
                 state.paused_heating_by_energy = False
+                state.vt_boiler_guard_active = False
+                state.vt_outdoor_guard_active = False
+                state.vt_room_guard_active = False
+                state.manual_vt_boiler_override = False
+                state.manual_vt_heating_override = False
+                state.manual_boiler_temp_override_mode = None
+                state.manual_boiler_temp_override_until = None
                 state.surplus_since_ts = None
                 state.deficit_since_ts = None
+                state.restore_pending = False
                 await self._async_save_energy_state()
                 _LOGGER.info(
                     "Disabled FVE/HDO optimization for %s (restoring=%s)",
@@ -2524,6 +2630,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                             **restore_overrides,
                         )
                     except HomeAssistantError as err:
+                        state.restore_pending = True
                         _LOGGER.warning(
                             "Could not restore FVE/HDO baseline settings for %s: %s",
                             hp_hash,
@@ -2621,13 +2728,17 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.paused_boiler_by_energy,
                 state.paused_heating_by_energy,
             )
+            vac_state = self.get_vacation_state(hp_hash)
             inputs = EnergyInputs(
                 now_ts=now_ts,
                 now_local=now_local,
-                vacation_active=self.get_vacation_state(hp_hash).active,
+                vacation_active=vac_state.active,
+                vacation_turn_off_boiler=vac_state.turn_off_boiler,
                 boiler_on=boiler_on,
                 current_boiler_temp=cur_boiler_set,
                 heating_on=heating_on,
+                boiler_boost=bool(basic.boiler_boost) if basic is not None else False,
+                heating_boost=bool(basic.heating_boost) if basic is not None else False,
                 boiler_temperature=snap.current_boiler_temp,
                 outdoor_temp=outdoor_temp,
                 room_temp=room_temp,

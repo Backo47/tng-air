@@ -390,7 +390,8 @@
               "energy_grid_power_entity": "Doporučeno (nejpřesněji pozná reálný přetok). Výchozí znaménko je záporné = přetok do sítě (GoodWe/SEMS, Solax, Fronius).",
               "energy_pv_power_entity": "Záložní vstup, pokud nemáte senzor sítě, nebo zdroj pro dřívější start při nabíjení baterie.",
               "energy_pv_use_production": "U hybridních střídačů (GoodWe apod.) drží síť během nabíjení baterie 0 W. Po dosažení min. SoC spustí solární ohřev už podle výkonu FVE.",
-              "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici."
+              "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici.",
+              "energy_solar_heating_boost": "Pro posun topné vody vyžaduje zapnuté Adaptivní ekvitermní řízení."
             }
           },
           "dhw_solar_defer": {
@@ -438,8 +439,10 @@
               "energy_vt_battery_bypass_soc": "Bateriový bypass VT — nad tuto hodnotu SoC neomezovat (0 = vypnuto)"
             },
             "data_description": {
-              "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT níže.",
+              "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT pro detekci tarifu. Ruční rozvrh VT se dál používá pro předehřev před VT a ranní posun TUV.",
               "energy_hdo_vt_schedule": "Čárkou oddělené intervaly vysokého tarifu (např. 7-8,12-13,17-18,20-21). Ponechte prázdné pro vypnutí HDO.",
+              "energy_vt_heating_offset": "Pro posun topné vody vyžaduje zapnuté Adaptivní ekvitermní řízení.",
+              "energy_pre_vt_boost": "Pro posun topné vody vyžaduje zapnuté Adaptivní ekvitermní řízení.",
               "energy_vt_battery_bypass_soc": "Pokud je baterie FVE nabitá alespoň na tuto úroveň, čerpadlo se ve VT neomezuje (spotřebu kryje baterie)."
             }
           },

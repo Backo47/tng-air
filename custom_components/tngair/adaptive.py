@@ -237,6 +237,7 @@ class AdaptiveInputs:
     forecast_delta_c: float | None = None
     energy_offset_c: float = 0.0
     defrost_active: bool = False
+    heating_boost: bool = False
     current_curve: dict[str, int] | None = None
     current_heating_mode: int | None = None
     current_equit_curve: int | None = None
@@ -283,6 +284,9 @@ class AdaptiveState:
     last_eval_ts: float | None = None
     steady_minutes: float = 0.0
     learned_buckets: dict[str, BucketLearning] = field(default_factory=dict)
+    # Runtime-only fields (not persisted).
+    last_energy_offset: float = 0.0
+    restore_pending: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -399,6 +403,8 @@ def evaluate_adaptive(
         return _paused("paused_boiler")
     if inputs.defrost_active:
         return _paused("paused_defrost")
+    if inputs.heating_boost:
+        return _paused("paused_boost")
     if base_curve is None:
         return _paused("paused_off")
 
@@ -443,8 +449,9 @@ def evaluate_adaptive(
             + learned_term
             + energy_term
         )
-        # Anti-windup: do not integrate further into saturation.
-        can_integrate = not (
+        # Anti-windup: do not integrate during temporary PV/HDO offsets or into saturation.
+        energy_active = abs(energy_term) >= 0.05
+        can_integrate = not energy_active and not (
             (pre_total >= max_offset and eff_error > 0)
             or (pre_total <= -max_offset and eff_error < 0)
         )
@@ -523,7 +530,14 @@ def evaluate_adaptive(
         state.last_write_ts is None
         or (inputs.now_ts - state.last_write_ts) >= min_interval_s
     )
-    should_write = (curve_mismatch or mode_mismatch) and rate_ok
+    energy_changed = abs(energy_term - state.last_energy_offset) >= 0.5
+    fast_rate_ok = (
+        state.last_write_ts is None
+        or (inputs.now_ts - state.last_write_ts) >= 60.0
+    )
+    should_write = (curve_mismatch or mode_mismatch) and (
+        rate_ok or (energy_changed and fast_rate_ok)
+    )
 
     return AdaptiveDecision(
         status="active",

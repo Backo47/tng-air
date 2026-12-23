@@ -135,7 +135,7 @@ from .const import (
     NIGHT_DHW_MODES,
 )
 
-from .energy import parse_time_windows
+from .energy import has_invalid_time_window, parse_time_windows
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -704,8 +704,14 @@ class TngAirOptionsFlow(OptionsFlow):
             )
             midday_start = int(data[CONF_ENERGY_MIDDAY_START_HOUR])
             midday_end = int(data[CONF_ENERGY_MIDDAY_END_HOUR])
-            if vt_sched and not parse_time_windows(vt_sched):
+            if vt_sched and (
+                has_invalid_time_window(vt_sched) or not parse_time_windows(vt_sched)
+            ):
                 errors["base"] = "invalid_time_windows"
+            elif int(data[CONF_ENERGY_SURPLUS_STOP_W]) >= int(
+                data[CONF_ENERGY_SURPLUS_START_W]
+            ):
+                errors["base"] = "min_ge_max"
             elif eco_t >= solar_t:
                 errors["base"] = "min_ge_max"
             elif midday_enabled and midday_start >= midday_end:

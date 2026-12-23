@@ -534,6 +534,9 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
             "vt_boiler_off": cfg.vt_boiler_off,
             "vt_heating_pause": cfg.vt_heating_pause,
             "vt_battery_bypass_soc": cfg.vt_battery_bypass_soc,
+            "heating_offset_applied": bool(
+                self.coordinator.get_adaptive_state(self._hp_hash).enabled
+            ),
         }
         if decision is not None:
             attrs.update(

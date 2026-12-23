@@ -1181,6 +1181,324 @@ def main() -> None:
     )
     check("manual night DHW restores 50 C at 06:05", (d_man_off.mode, d_man_off.target_boiler_temp), ("normal", 50))
 
+    # 10. Audit hardening & collision fixes (v0.14.5)
+    print("\nAudit hardening & collision fixes (v0.14.5):")
+
+    # 10a. Vacation with turn_off_boiler=True while paused_boiler_by_energy=True must NOT turn boiler ON
+    vac_s1 = energy.EnergyState(
+        enabled=True,
+        baseline_boiler_temp=50,
+        baseline_boiler_on=True,
+        paused_boiler_by_energy=True,
+    )
+    d_vac_off = energy.evaluate_energy(
+        vac_s1,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 16, 10, 0),
+            vacation_active=True,
+            vacation_turn_off_boiler=True,
+            boiler_on=False,
+            current_boiler_temp=42,
+        ),
+    )
+    check(
+        "vacation(turn_off_boiler=True) clears pause without turning boiler ON",
+        (d_vac_off.should_write_boiler_on, vac_s1.paused_boiler_by_energy),
+        (False, False),
+    )
+
+    # 10b. Vacation with turn_off_boiler=False restores both boiler_on AND baseline_boiler_temp
+    vac_s2 = energy.EnergyState(
+        enabled=True,
+        baseline_boiler_temp=50,
+        baseline_boiler_on=True,
+        paused_boiler_by_energy=True,
+    )
+    d_vac_keep = energy.evaluate_energy(
+        vac_s2,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 16, 10, 0),
+            vacation_active=True,
+            vacation_turn_off_boiler=False,
+            boiler_on=False,
+            current_boiler_temp=42,
+        ),
+    )
+    check(
+        "vacation(turn_off_boiler=False) restores boiler_on and baseline_boiler_temp",
+        (d_vac_keep.target_boiler_on, d_vac_keep.should_write_boiler_on, d_vac_keep.target_boiler_temp, d_vac_keep.should_write_boiler),
+        (True, True, 50, True),
+    )
+
+    # 10c. VT guard hysteresis (boiler +2 C, outdoor +1 C, room -0.2 C)
+    hyst_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50, baseline_boiler_on=True, baseline_heating_on=True)
+    # Trip all three guards inside 07:00-08:00 VT
+    d_h_trip = energy.evaluate_energy(
+        hyst_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 16, 7, 10),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=34.5,   # < 35.0
+            outdoor_temp=-10.5,        # < -10.0
+            room_temp=21.0,            # drop 0.5 >= 0.5
+            target_room_temp=21.5,
+            battery_soc=20.0,
+        ),
+    )
+    check("VT guards trip initially", (hyst_s.vt_boiler_guard_active, hyst_s.vt_outdoor_guard_active, hyst_s.vt_room_guard_active, d_h_trip.vt_pause_blocked_reason), (True, True, True, "outdoor_cold"))
+
+    # Inside hysteresis band (35.5 C boiler, -9.5 C outdoor, 0.4 C drop) -> MUST stay latched!
+    d_h_hold = energy.evaluate_energy(
+        hyst_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1060.0,
+            now_local=datetime(2026, 12, 16, 7, 11),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=35.5,   # < 37.0 -> stays blocked
+            outdoor_temp=-9.5,         # < -9.0 -> stays blocked
+            room_temp=21.1,            # drop 0.4 > 0.3 -> stays blocked
+            target_room_temp=21.5,
+            battery_soc=20.0,
+        ),
+    )
+    check(
+        "VT guards hold inside hysteresis band",
+        (d_h_hold.should_write_boiler_on, d_h_hold.should_write_heating_on, hyst_s.vt_boiler_guard_active, hyst_s.vt_outdoor_guard_active, hyst_s.vt_room_guard_active),
+        (False, False, True, True, True),
+    )
+
+    # Clear hysteresis band (37.0 C boiler, -9.0 C outdoor, 0.3 C drop) -> re-pauses!
+    d_h_rel = energy.evaluate_energy(
+        hyst_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1120.0,
+            now_local=datetime(2026, 12, 16, 7, 12),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=37.0,
+            outdoor_temp=-9.0,
+            room_temp=21.2,
+            target_room_temp=21.5,
+            battery_soc=20.0,
+        ),
+    )
+    check(
+        "VT guards release past hysteresis band",
+        (d_h_rel.target_boiler_on, d_h_rel.should_write_boiler_on, d_h_rel.target_heating_on, d_h_rel.should_write_heating_on),
+        (False, True, False, True),
+    )
+
+    # 10d. Boost protection in VT, night DHW eco, and adaptive
+    boost_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    d_b_vt = energy.evaluate_energy(
+        boost_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=2000.0,
+            now_local=datetime(2026, 12, 16, 7, 15),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            boiler_boost=True,
+            heating_boost=True,
+            current_boiler_temp=50,
+            boiler_temperature=45.0,
+            outdoor_temp=2.0,
+            room_temp=21.5,
+            target_room_temp=21.5,
+            battery_soc=20.0,
+        ),
+    )
+    check(
+        "Boost blocks VT boiler_off, boiler lowering, and heating_pause",
+        (d_b_vt.should_write_boiler_on, d_b_vt.should_write_boiler, d_b_vt.should_write_heating_on, d_b_vt.vt_pause_blocked_reason),
+        (False, False, False, "boost"),
+    )
+    d_b_night = energy.evaluate_energy(
+        boost_s,
+        en_cfg_manual,
+        energy.EnergyInputs(
+            now_ts=3000.0,
+            now_local=datetime(2026, 12, 16, 21, 30),
+            vacation_active=False,
+            boiler_on=True,
+            boiler_boost=True,
+            current_boiler_temp=50,
+        ),
+    )
+    check("boiler_boost prevents lowering target during night_dhw_eco", d_b_night.should_write_boiler, False)
+
+    ad_boost_s = adaptive.AdaptiveState(enabled=True, baseline_curve=dict(base_curve))
+    d_ad_boost = adaptive.evaluate_adaptive(
+        ad_boost_s,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=5000.0,
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            heating_boost=True,
+            room_temp=20.5,
+            target_room_temp=21.5,
+            outdoor_temp=2.0,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check("adaptive pauses during heating_boost", (d_ad_boost.status, d_ad_boost.should_write), ("paused_boost", False))
+
+    # 10e. Manual VT overrides hold until VT ends, then auto-reset; manual boiler temp override clears on mode change
+    ovr_s = energy.EnergyState(
+        enabled=True,
+        baseline_boiler_temp=50,
+        manual_vt_boiler_override=True,
+        manual_vt_heating_override=True,
+        manual_boiler_temp_override_mode="high_tariff",
+        manual_boiler_temp_override_until=5000.0,
+    )
+    d_ovr_vt = energy.evaluate_energy(
+        ovr_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=2000.0,
+            now_local=datetime(2026, 12, 16, 7, 20),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=45.0,
+            outdoor_temp=2.0,
+            room_temp=21.5,
+            target_room_temp=21.5,
+            battery_soc=20.0,
+        ),
+    )
+    check(
+        "manual overrides hold during VT",
+        (d_ovr_vt.should_write_boiler_on, d_ovr_vt.should_write_heating_on, d_ovr_vt.should_write_boiler, d_ovr_vt.vt_pause_blocked_reason),
+        (False, False, False, "manual_override"),
+    )
+    energy.evaluate_energy(
+        ovr_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=2060.0,
+            now_local=datetime(2026, 12, 16, 8, 5),  # NT
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+            battery_soc=20.0,
+        ),
+    )
+    check(
+        "manual overrides auto-clear on NT",
+        (ovr_s.manual_vt_boiler_override, ovr_s.manual_vt_heating_override, ovr_s.manual_boiler_temp_override_mode),
+        (False, False, None),
+    )
+
+    # 10f. Adaptive freezes PI integral during energy_offset_c != 0 and writes promptly on >=0.5 C shift
+    ad_en_s = adaptive.AdaptiveState(
+        enabled=True,
+        baseline_curve=dict(base_curve),
+        integral=0.5,
+        last_eval_ts=10000.0,
+        last_write_ts=10000.0,
+        last_energy_offset=0.0,
+    )
+    d_ad_en = adaptive.evaluate_adaptive(
+        ad_en_s,
+        ad_cfg,
+        adaptive.AdaptiveInputs(
+            now_ts=10120.0,  # only 2 min since last write (< 20 min update_interval_min!)
+            heating_on=True,
+            vacation_active=False,
+            boiler_heating_now=False,
+            room_temp=22.5,  # warm room would normally integrate negative!
+            target_room_temp=21.5,
+            outdoor_temp=2.0,
+            energy_offset_c=2.0,
+            current_curve=base_curve,
+            current_heating_mode=1,
+            current_equit_curve=6,
+        ),
+    )
+    check(
+        "adaptive freezes integral during energy offset and writes promptly",
+        (round(ad_en_s.integral, 2), d_ad_en.should_write),
+        (0.5, True),
+    )
+
+    # 10g. Nighttime inverted grid sign guard: +4000 W export with 0 W PV must NOT start solar_surplus
+    inv_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    energy.evaluate_energy(
+        inv_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 16, 23, 0),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=4000.0,
+            pv_power_w=0.0,
+            battery_soc=90.0,
+        ),
+    )
+    d_inv = energy.evaluate_energy(
+        inv_s,
+        en_cfg2,
+        energy.EnergyInputs(
+            now_ts=1300.0,
+            now_local=datetime(2026, 12, 16, 23, 5),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            grid_power_w=4000.0,
+            pv_power_w=0.0,
+            battery_soc=90.0,
+        ),
+    )
+    check("inverted grid sign blocked at night when PV=0W", d_inv.mode, "normal")
+
+    # 10h. Strict time window validation
+    check("has_invalid_time_window rejects malformed second item", energy.has_invalid_time_window("07:00-08:00, 12:00-13:99"), True)
+    check("has_invalid_time_window accepts valid schedule", energy.has_invalid_time_window("07:00-08:00, 12:00-13:00"), False)
+
+    # 10i. Small-sample weekend outlier ignored & HDO morning shift moves 06:30 before 07:00 VT to 06:15
+    we_slots = [0.0] * energy.DHW_SLOTS_PER_DAY
+    we_slots[5 * 4] = 0.5            # 1-of-2 outlier at 05:00 -> ignored!
+    we_slots[9 * 4 + 2] = 0.5        # 09:30 day 1
+    we_slots[9 * 4 + 3] = 0.5        # 09:45 day 2 -> neighborhood 1.0 -> learned!
+    we_prof = energy.DHWUsageProfile(weekend_slots=we_slots, weekend_days=2)
+    check("weekend 1-of-2 outlier ignored, 2-day habit learned", energy.compute_night_dhw_window(we_prof, True), (23 * 60, 8 * 60 + 30, True))
+
+    wk_slots = [0.0] * energy.DHW_SLOTS_PER_DAY
+    wk_slots[7 * 4 + 2] = 1.0        # 07:30 weekday morning draw -> base reheat 06:30
+    wk_prof = energy.DHWUsageProfile(weekday_slots=wk_slots, weekday_days=5)
+    check(
+        "HDO morning shift moves 06:30 before 07:00 VT to 06:15",
+        energy.compute_night_dhw_window(wk_prof, False, vt_windows=energy.parse_time_windows("07:00-08:00")),
+        (22 * 60, 6 * 60 + 15, True),
+    )
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")

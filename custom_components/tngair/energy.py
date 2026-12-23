@@ -45,6 +45,11 @@ SOLAR_START_SUSTAIN_S = 180.0  # Require 3 min of surplus before activating.
 SOLAR_STOP_HOLD_S = 600.0  # Require 10 min of import/deficit before stopping.
 BATTERY_HYSTERESIS_PCT = 8.0
 VT_BYPASS_HYSTERESIS_PCT = 5.0
+PV_SOLAR_MIN_PROD_W = 100.0  # Guard against inverted grid sign triggering at night.
+VT_BOILER_GUARD_HYSTERESIS_C = 2.0
+VT_OUTDOOR_GUARD_HYSTERESIS_C = 1.0
+VT_ROOM_GUARD_HYSTERESIS_C = 0.2
+MANUAL_BOILER_TEMP_OVERRIDE_S = 7200.0  # Hold manual boiler setpoint up to 2h per mode.
 BOILER_WRITE_MIN_INTERVAL_S = 600.0  # Min 10 min between automatic boiler writes.
 PRE_VT_LOOKAHEAD_MIN = 60
 MAX_BOILER_TEMP_C = 60
@@ -56,6 +61,7 @@ DHW_DRAW_DROP_C = 1.0  # Min boiler temp drop within 15 min to count as real dra
 DHW_DRAW_WINDOW_S = 900.0  # 15-minute rolling window for sharp draw detection.
 DHW_MAX_GAP_S = 1800.0  # Ignore gaps > 30 min when scanning history.
 DHW_ACTIVE_SLOT_PROB = 0.15  # 30-min neighborhood draw probability threshold.
+DHW_SMALL_SAMPLE_ACTIVE_PROB = 0.55  # Require repeatability when <=2 days available.
 DHW_MIN_LEARN_DAYS = 3  # Min weekday samples before switching from defaults.
 DHW_MIN_WEEKEND_DAYS = 2  # Min weekend samples before separate weekend window.
 DHW_PREHEAT_LEAD_MIN = 60  # Start reheating 60 min before first morning draw.
@@ -91,6 +97,24 @@ def parse_time_windows(spec: str | None) -> list[tuple[int, int]]:
             continue
         windows.append((start_m, end_m))
     return windows
+
+
+def has_invalid_time_window(spec: str | None) -> bool:
+    """Return True if any non-empty comma/semicolon-separated entry is malformed."""
+    if not spec or not spec.strip():
+        return False
+    for raw_part in spec.replace(";", ",").split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if "-" not in part:
+            return True
+        start_s, end_s = part.split("-", 1)
+        start_m = _parse_hhmm(start_s.strip())
+        end_m = _parse_hhmm(end_s.strip())
+        if start_m is None or end_m is None or start_m == end_m:
+            return True
+    return False
 
 
 def _parse_hhmm(token: str) -> int | None:
@@ -217,6 +241,9 @@ class EnergyInputs:
     battery_soc: float | None = None
     hdo_low_tariff: bool | None = None  # from HA binary_sensor if configured
     sunny_day_expected: bool | None = None
+    vacation_turn_off_boiler: bool = True
+    boiler_boost: bool = False
+    heating_boost: bool = False
 
 
 @dataclass
@@ -503,15 +530,20 @@ def record_live_boiler_sample(
     return changed
 
 
-def _slot_is_active(slots: list[float], idx: int) -> bool:
-    """True when ``idx`` has direct draws and >=15% density in its 30-min neighborhood."""
+def _slot_is_active(
+    slots: list[float],
+    idx: int,
+    *,
+    min_prob: float = DHW_ACTIVE_SLOT_PROB,
+) -> bool:
+    """True when ``idx`` has direct draws and >=min_prob density in its 30-min neighborhood."""
     if slots[idx] <= 0.0:
         return False
-    if slots[idx] >= DHW_ACTIVE_SLOT_PROB:
+    if slots[idx] >= min_prob:
         return True
     prev_p = slots[idx - 1] if idx > 0 else 0.0
     next_p = slots[idx + 1] if idx + 1 < DHW_SLOTS_PER_DAY else 0.0
-    return (slots[idx] + max(prev_p, next_p)) >= DHW_ACTIVE_SLOT_PROB
+    return (slots[idx] + max(prev_p, next_p)) >= min_prob
 
 
 def compute_night_dhw_window(
@@ -535,20 +567,29 @@ def compute_night_dhw_window(
         DHW_DEFAULT_WEEKEND_WINDOW_MIN if is_weekend else DHW_DEFAULT_WEEKDAY_WINDOW_MIN
     )
     slots: list[float] | None = None
+    n_days = 0
     if is_weekend and profile.weekend_days >= DHW_MIN_WEEKEND_DAYS:
         slots = profile.weekend_slots
+        n_days = profile.weekend_days
     elif not is_weekend and profile.weekday_days >= DHW_MIN_LEARN_DAYS:
         slots = profile.weekday_slots
+        n_days = profile.weekday_days
     elif profile.weekday_days >= DHW_MIN_LEARN_DAYS:
         slots = profile.weekday_slots
+        n_days = profile.weekday_days
 
     learned = False
     first_morning_draw_min: int | None = None
     if slots is None:
         start_min, end_min = default_start, default_end
     else:
+        min_prob = (
+            DHW_SMALL_SAMPLE_ACTIVE_PROB if n_days <= 2 else DHW_ACTIVE_SLOT_PROB
+        )
         # Evening window: slots 72..95 (18:00 .. 23:45)
-        evening_active = [s for s in range(72, 96) if _slot_is_active(slots, s)]
+        evening_active = [
+            s for s in range(72, 96) if _slot_is_active(slots, s, min_prob=min_prob)
+        ]
         if evening_active:
             # Last active slot ends at (s + 1) * 15; add 15 min settling margin -> (s + 2) * 15.
             start_min = int(_clamp((max(evening_active) + 2) * DHW_SLOT_MINUTES, 19 * 60 + 30, 23 * 60 + 30))
@@ -557,7 +598,9 @@ def compute_night_dhw_window(
             start_min = default_start
 
         # Morning window: slots 18..44 (04:30 .. 11:00)
-        morning_active = [s for s in range(18, 45) if _slot_is_active(slots, s)]
+        morning_active = [
+            s for s in range(18, 45) if _slot_is_active(slots, s, min_prob=min_prob)
+        ]
         if morning_active:
             first_morning_draw_min = min(morning_active) * DHW_SLOT_MINUTES
             end_min = int(
@@ -571,12 +614,15 @@ def compute_night_dhw_window(
     if vt_windows and (
         is_minute_in_windows(end_min, vt_windows)
         or is_minute_in_windows(end_min + 15, vt_windows)
+        or is_minute_in_windows(end_min + 30, vt_windows)
     ):
         # First check if waiting until VT ends still leaves >= 45 min before first draw.
         after_vt: int | None = None
         for vt_s, vt_e in vt_windows:
             if vt_s < vt_e and (
-                vt_s <= end_min < vt_e or vt_s <= (end_min + 15) < vt_e
+                vt_s <= end_min < vt_e
+                or vt_s <= (end_min + 15) < vt_e
+                or vt_s <= (end_min + 30) < vt_e
             ):
                 after_vt = vt_e
                 break
@@ -615,6 +661,15 @@ class EnergyState:
     last_boiler_write_ts: float | None = None
     dhw_profile: DHWUsageProfile = field(default_factory=DHWUsageProfile)
     recent_boiler_samples: list[tuple[float, float]] = field(default_factory=list)
+    # Runtime-only guard hysteresis & manual override state (not persisted).
+    vt_boiler_guard_active: bool = False
+    vt_outdoor_guard_active: bool = False
+    vt_room_guard_active: bool = False
+    manual_vt_boiler_override: bool = False
+    manual_vt_heating_override: bool = False
+    manual_boiler_temp_override_mode: str | None = None
+    manual_boiler_temp_override_until: float | None = None
+    restore_pending: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -694,17 +749,31 @@ def evaluate_energy(
         state.vt_bypass_active = False
         state.surplus_since_ts = None
         state.deficit_since_ts = None
-        # Restore any switches paused during VT so vacation never leaves them stuck OFF.
+        state.vt_boiler_guard_active = False
+        state.vt_outdoor_guard_active = False
+        state.vt_room_guard_active = False
+        state.manual_vt_boiler_override = False
+        state.manual_vt_heating_override = False
+        state.manual_boiler_temp_override_mode = None
+        state.manual_boiler_temp_override_until = None
+
+        # Restore any switches paused during VT unless Vacation itself turns boiler off.
         vac_boiler_on: bool | None = None
         vac_write_boiler_on = False
         if state.paused_boiler_by_energy:
-            restore_b = (
-                state.baseline_boiler_on if state.baseline_boiler_on is not None else True
-            )
-            vac_boiler_on = restore_b
-            vac_write_boiler_on = inputs.boiler_on != restore_b
-            if not vac_write_boiler_on:
+            if inputs.vacation_turn_off_boiler:
+                # Vacation owns keeping the boiler OFF; never turn it back ON mid-vacation.
                 state.paused_boiler_by_energy = False
+            else:
+                restore_b = (
+                    state.baseline_boiler_on
+                    if state.baseline_boiler_on is not None
+                    else True
+                )
+                vac_boiler_on = restore_b
+                vac_write_boiler_on = inputs.boiler_on != restore_b
+                if not vac_write_boiler_on:
+                    state.paused_boiler_by_energy = False
 
         vac_heating_on: bool | None = None
         vac_write_heating_on = False
@@ -719,11 +788,29 @@ def evaluate_energy(
             if not vac_write_heating_on:
                 state.paused_heating_by_energy = False
 
+        # When Vacation keeps DHW running, restore boiler setpoint to baseline so
+        # it does not stay stuck at an eco/solar temp (e.g. 40 °C or 56 °C).
+        vac_target_boiler: int | None = None
+        vac_write_boiler = False
+        if (
+            not inputs.vacation_turn_off_boiler
+            and state.baseline_boiler_temp is not None
+            and inputs.current_boiler_temp is not None
+            and int(inputs.current_boiler_temp) != state.baseline_boiler_temp
+        ):
+            rate_ok = (
+                state.last_boiler_write_ts is None
+                or (inputs.now_ts - state.last_boiler_write_ts)
+                >= BOILER_WRITE_MIN_INTERVAL_S
+            )
+            vac_target_boiler = state.baseline_boiler_temp
+            vac_write_boiler = rate_ok
+
         return EnergyDecision(
             mode="paused_vacation",
             heating_offset=0.0,
-            target_boiler_temp=None,
-            should_write_boiler=False,
+            target_boiler_temp=vac_target_boiler,
+            should_write_boiler=vac_write_boiler,
             target_boiler_on=vac_boiler_on,
             should_write_boiler_on=vac_write_boiler_on,
             target_heating_on=vac_heating_on,
@@ -751,12 +838,15 @@ def evaluate_energy(
             >= float(config.min_battery_soc) - BATTERY_HYSTERESIS_PCT
         )
 
+        pv_allows_solar = (
+            inputs.pv_power_w is None or inputs.pv_power_w >= PV_SOLAR_MIN_PROD_W
+        )
         if grid_export_w is not None and config.pv_use_production and inputs.pv_power_w is not None:
             # Hybrid battery inverters (GoodWe, etc.) hold grid export ~0 W while
             # charging the battery. Allow triggering directly from PV production
             # once battery SoC >= min_battery_soc, while still stopping if the
             # grid starts importing or PV production collapses.
-            power_start = (
+            power_start = pv_allows_solar and (
                 grid_export_w >= float(config.surplus_start_w)
                 or inputs.pv_power_w >= float(config.surplus_start_w)
             )
@@ -768,7 +858,7 @@ def evaluate_energy(
                 )
             )
         elif grid_export_w is not None:
-            power_start = grid_export_w >= float(config.surplus_start_w)
+            power_start = pv_allows_solar and grid_export_w >= float(config.surplus_start_w)
             # While running on solar boost, heat pump consumes part of surplus:
             # only treat as deficit once grid is actually importing > surplus_stop_w.
             power_deficit = grid_export_w < -float(config.surplus_stop_w)
@@ -962,13 +1052,20 @@ def evaluate_energy(
     vt_pause_blocked_reason: str | None = None
 
     if mode == "high_tariff":
-        # 5a. Boiler pause during VT (with minimum tank temperature safety floor).
+        # 5a. Boiler pause during VT (with hysteresis, Boost, and manual override guards).
+        if inputs.boiler_temperature is not None:
+            if inputs.boiler_temperature < float(config.vt_boiler_min_temp):
+                state.vt_boiler_guard_active = True
+            elif inputs.boiler_temperature >= float(config.vt_boiler_min_temp) + VT_BOILER_GUARD_HYSTERESIS_C:
+                state.vt_boiler_guard_active = False
+
+        boiler_pause_blocked = (
+            state.vt_boiler_guard_active
+            or inputs.boiler_boost
+            or state.manual_vt_boiler_override
+        )
         if config.vt_boiler_off:
-            boiler_too_cold = (
-                inputs.boiler_temperature is not None
-                and inputs.boiler_temperature < float(config.vt_boiler_min_temp)
-            )
-            if not boiler_too_cold:
+            if not boiler_pause_blocked:
                 if inputs.boiler_on or state.paused_boiler_by_energy:
                     if not state.paused_boiler_by_energy:
                         state.baseline_boiler_on = inputs.boiler_on
@@ -996,22 +1093,32 @@ def evaluate_energy(
             if not should_write_boiler_on:
                 state.paused_boiler_by_energy = False
 
-        # 5b. Heating pause during VT (with outdoor frost & room-drop safety guards).
+        # 5b. Heating pause during VT (with hysteresis, Boost, and manual override guards).
+        if inputs.outdoor_temp is not None:
+            if inputs.outdoor_temp < float(config.vt_pause_min_outdoor_temp):
+                state.vt_outdoor_guard_active = True
+            elif inputs.outdoor_temp >= float(config.vt_pause_min_outdoor_temp) + VT_OUTDOOR_GUARD_HYSTERESIS_C:
+                state.vt_outdoor_guard_active = False
+
+        if inputs.room_temp is not None and inputs.target_room_temp is not None:
+            room_drop = round(inputs.target_room_temp - inputs.room_temp, 4)
+            if room_drop >= float(config.vt_pause_max_room_drop):
+                state.vt_room_guard_active = True
+            elif room_drop <= round(
+                max(0.0, float(config.vt_pause_max_room_drop) - VT_ROOM_GUARD_HYSTERESIS_C),
+                4,
+            ):
+                state.vt_room_guard_active = False
+
         if config.vt_heating_pause:
-            outdoor_too_cold = (
-                inputs.outdoor_temp is not None
-                and inputs.outdoor_temp < float(config.vt_pause_min_outdoor_temp)
-            )
-            room_too_cold = (
-                inputs.room_temp is not None
-                and inputs.target_room_temp is not None
-                and (inputs.target_room_temp - inputs.room_temp)
-                >= float(config.vt_pause_max_room_drop)
-            )
-            if outdoor_too_cold:
+            if state.vt_outdoor_guard_active:
                 vt_pause_blocked_reason = "outdoor_cold"
-            elif room_too_cold:
+            elif state.vt_room_guard_active:
                 vt_pause_blocked_reason = "room_drop"
+            elif inputs.heating_boost:
+                vt_pause_blocked_reason = "boost"
+            elif state.manual_vt_heating_override:
+                vt_pause_blocked_reason = "manual_override"
 
             if vt_pause_blocked_reason is None:
                 if inputs.heating_on or state.paused_heating_by_energy:
@@ -1042,7 +1149,13 @@ def evaluate_energy(
                 state.paused_heating_by_energy = False
     else:
         # Outside active VT restriction (NT, solar surplus, or battery bypass):
-        # immediately restore any switches paused by the optimizer.
+        # reset VT guard/override latches and restore any switches paused by optimizer.
+        state.vt_boiler_guard_active = False
+        state.vt_outdoor_guard_active = False
+        state.vt_room_guard_active = False
+        state.manual_vt_boiler_override = False
+        state.manual_vt_heating_override = False
+
         if state.paused_boiler_by_energy:
             restore_b = (
                 state.baseline_boiler_on
@@ -1066,12 +1179,28 @@ def evaluate_energy(
                 state.paused_heating_by_energy = False
 
     # --- 6. Boiler setpoint write decision (when enabled, changed, & rate-safe)
+    if state.manual_boiler_temp_override_mode is not None:
+        if mode != state.manual_boiler_temp_override_mode or (
+            state.manual_boiler_temp_override_until is not None
+            and inputs.now_ts >= state.manual_boiler_temp_override_until
+        ):
+            state.manual_boiler_temp_override_mode = None
+            state.manual_boiler_temp_override_until = None
+
     effective_boiler_on = (
         target_boiler_on if target_boiler_on is not None else inputs.boiler_on
+    )
+    boost_blocks_lowering = (
+        inputs.boiler_boost
+        and target_boiler is not None
+        and inputs.current_boiler_temp is not None
+        and int(target_boiler) < int(inputs.current_boiler_temp)
     )
     should_write_boiler = False
     if (
         effective_boiler_on
+        and state.manual_boiler_temp_override_mode is None
+        and not boost_blocks_lowering
         and target_boiler is not None
         and inputs.current_boiler_temp is not None
         and int(target_boiler) != int(inputs.current_boiler_temp)

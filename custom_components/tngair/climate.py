@@ -280,11 +280,22 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
         thermostat = self._thermostat
 
         if preset_mode == PRESET_STANDARD:
-            if basic is not None and basic.heating_boost:
+            has_boost = basic is not None and basic.heating_boost
+            has_sched = thermostat is not None and thermostat.day_night_enabled
+            if self.coordinator.uses_local_writes:
+                if has_boost:
+                    await self.coordinator.async_update_basic_settings(
+                        self._hp_hash, heating_boost=False
+                    )
+                if has_sched:
+                    await self.coordinator.async_update_thermostat(
+                        self._hp_hash, self._thermostat_id, day_night_enabled=False
+                    )
+            elif has_boost:
                 await self.coordinator.async_update_basic_settings(
                     self._hp_hash, heating_boost=False
                 )
-            elif thermostat is not None and thermostat.day_night_enabled:
+            elif has_sched:
                 await self.coordinator.async_update_thermostat(
                     self._hp_hash, self._thermostat_id, day_night_enabled=False
                 )

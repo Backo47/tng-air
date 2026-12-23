@@ -390,7 +390,8 @@
               "energy_grid_power_entity": "Recommended (measures true export). Default sign convention is negative = exporting to grid (GoodWe/SEMS, Solax, Fronius).",
               "energy_pv_power_entity": "Fallback input when no grid meter sensor is available, or trigger source while charging the battery.",
               "energy_pv_use_production": "Hybrid inverters (GoodWe, etc.) hold grid export near 0 W while charging the battery. Triggers solar boost from PV power once battery SoC >= minimum.",
-              "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level."
+              "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level.",
+              "energy_solar_heating_boost": "Requires Adaptive equitherm control to be enabled to shift heating water temperature."
             }
           },
           "dhw_solar_defer": {
@@ -438,8 +439,10 @@
               "energy_vt_battery_bypass_soc": "Battery VT bypass — skip VT limits above this SoC (0 = off)"
             },
             "data_description": {
-              "energy_hdo_entity": "When set, takes priority over the manual VT schedule below.",
+              "energy_hdo_entity": "When set, takes priority over the manual VT schedule for tariff detection. The schedule is still used for pre-VT boost and morning DHW shift.",
               "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO.",
+              "energy_vt_heating_offset": "Requires Adaptive equitherm control to be enabled to shift heating water temperature.",
+              "energy_pre_vt_boost": "Requires Adaptive equitherm control to be enabled to shift heating water temperature.",
               "energy_vt_battery_bypass_soc": "When home battery SoC is at or above this threshold, high-tariff restrictions are bypassed (battery supplies the heat pump)."
             }
           },
