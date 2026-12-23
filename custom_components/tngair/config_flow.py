@@ -58,6 +58,7 @@ from .const import (
     CONF_ENERGY_MIDDAY_END_HOUR,
     CONF_ENERGY_MIDDAY_START_HOUR,
     CONF_ENERGY_MIN_BATTERY_SOC,
+    CONF_ENERGY_NIGHT_DHW_ENABLED,
     CONF_ENERGY_PRE_VT_BOOST,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
@@ -97,6 +98,7 @@ from .const import (
     DEFAULT_ENERGY_MIDDAY_END_HOUR,
     DEFAULT_ENERGY_MIDDAY_START_HOUR,
     DEFAULT_ENERGY_MIN_BATTERY_SOC,
+    DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
     DEFAULT_ENERGY_PRE_VT_BOOST,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
@@ -708,6 +710,12 @@ class TngAirOptionsFlow(OptionsFlow):
                         user_input[CONF_ENERGY_DEFER_FALLBACK_HOUR]
                     ),
                     CONF_ENERGY_ECO_BOILER_TEMP: eco_t,
+                    CONF_ENERGY_NIGHT_DHW_ENABLED: bool(
+                        user_input.get(
+                            CONF_ENERGY_NIGHT_DHW_ENABLED,
+                            DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+                        )
+                    ),
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED: midday_enabled,
                     CONF_ENERGY_MIDDAY_START_HOUR: midday_start,
                     CONF_ENERGY_MIDDAY_END_HOUR: midday_end,
@@ -925,6 +933,15 @@ class TngAirOptionsFlow(OptionsFlow):
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Required(
+                    CONF_ENERGY_NIGHT_DHW_ENABLED,
+                    default=bool(
+                        self._cur(
+                            CONF_ENERGY_NIGHT_DHW_ENABLED,
+                            DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
+                        )
+                    ),
+                ): bool,
                 vol.Required(
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
                     default=bool(

@@ -17,7 +17,7 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
 | **Ekvitermní režim a uživatelská křivka** | ✅ |
 | **Adaptivní ekvitermní řízení (PI + vlhkost + počasí + samoučení)** | ✅ |
-| **Optimalizace FVE + HDO (přebytky, odklad bojleru, NT/VT pauzy, bateriový bypass, polední COP)** | ✅ |
+| **Optimalizace FVE + HDO (přebytky, odklad bojleru, samoučící noční útlum TUV, NT/VT pauzy, bateriový bypass, polední COP)** | ✅ |
 | **Režim Dovolená + vlastní Lovelace karta** | ✅ |
 | **Lokální čtení + Cloud ovládání (`local_read_cloud_write`)** | ✅ |
 | **Lokální ovládání (`hybrid`, `local_offline`)** | ✅ |
@@ -34,7 +34,7 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 ## Vlastní Lovelace karta (UI)
 
 Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (bez nutnosti ruční instalace do HACS frontendu). Po přidání na dashboard (v editoru karet pod **TnG-Air Tepelné čerpadlo**, případně přes YAML `type: custom:tngair-heatpump-card`) získáš:
-- Živé SVG schéma toku tepla (venkovní jednotka, 3cestný ventil, akumulace, dům a bojler)
+- Živé SVG split schéma toku tepla (venkovní jednotka → chladivo → vnitřní jednotka s výstupní vodou, zpátečkou a ΔT → 3cestný ventil → akumulace / dům a bojler)
 - Ovládání termostatu, režimu **Dovolená** (uloží původní teploty i stav bojleru a po vypnutí je obnoví), boostů a ohřevu bojleru
 - **Interaktivní editor týdenního rozvrhu (7 × 24 h)** s tažením přes hodiny, rychlým kopírováním (`Po → Po–Pá`, `So → So–Ne`) a přímým uložením do čerpadla
 - **Interaktivní editor ekvitermní křivky** s tažením bodů, hromadným uložením a zobrazením výchozí vs. adaptivně posunuté křivky

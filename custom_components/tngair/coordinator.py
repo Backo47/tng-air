@@ -13,7 +13,7 @@ from typing import Any, TypeVar
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -28,12 +28,18 @@ from .adaptive import (
     normalize_curve,
 )
 from .energy import (
+    DHW_HISTORY_RESCAN_S,
     SUNNY_FORECAST_CONDITIONS,
     EnergyConfig,
     EnergyDecision,
     EnergyInputs,
     EnergyState,
+    analyze_dhw_history,
+    compute_night_dhw_window,
     evaluate_energy,
+    format_hour_window,
+    parse_time_windows,
+    record_live_boiler_sample,
 )
 from .api import (
     BasicSettings,
@@ -79,6 +85,7 @@ from .const import (
     CONF_ENERGY_MIDDAY_END_HOUR,
     CONF_ENERGY_MIDDAY_START_HOUR,
     CONF_ENERGY_MIN_BATTERY_SOC,
+    CONF_ENERGY_NIGHT_DHW_ENABLED,
     CONF_ENERGY_PRE_VT_BOOST,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
@@ -117,6 +124,7 @@ from .const import (
     DEFAULT_ENERGY_MIDDAY_END_HOUR,
     DEFAULT_ENERGY_MIDDAY_START_HOUR,
     DEFAULT_ENERGY_MIN_BATTERY_SOC,
+    DEFAULT_ENERGY_NIGHT_DHW_ENABLED,
     DEFAULT_ENERGY_PRE_VT_BOOST,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
@@ -2032,6 +2040,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     CONF_ENERGY_ECO_BOILER_TEMP, DEFAULT_ENERGY_ECO_BOILER_TEMP
                 )
             ),
+            night_dhw_enabled=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_NIGHT_DHW_ENABLED, DEFAULT_ENERGY_NIGHT_DHW_ENABLED
+                )
+            ),
             midday_boiler_enabled=bool(
                 self._opt_or_data(
                     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
@@ -2304,6 +2317,97 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._sunny_cache = (now_mono, weather_entity, target_iso, sunny)
         return sunny
 
+    async def _async_learn_dhw_from_history(self, hp_hash: str) -> None:
+        """Analyze last 14 days of HA Recorder boiler_temperature history to seed DHW night window."""
+        ent_reg = er.async_get(self.hass)
+        entity_id = ent_reg.async_get_entity_id(
+            "sensor", DOMAIN, f"{hp_hash}_boiler_temperature"
+        )
+        if not entity_id:
+            return
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.history import (
+                get_significant_states,
+            )
+
+            end_utc = dt_util.utcnow()
+            start_utc = end_utc - timedelta(days=14)
+            recorder = get_instance(self.hass)
+            history_map = await recorder.async_add_executor_job(
+                lambda: get_significant_states(
+                    self.hass,
+                    start_utc,
+                    end_utc,
+                    [entity_id],
+                    significant_changes_only=False,
+                    minimal_response=True,
+                    no_attributes=True,
+                )
+            )
+            raw_states = history_map.get(entity_id, []) if isinstance(history_map, dict) else []
+            samples: list[tuple[datetime, float]] = []
+            for st in raw_states:
+                raw_val = st.get("s") if isinstance(st, dict) else getattr(st, "state", None)
+                if raw_val in (None, "", "unknown", "unavailable", "none"):
+                    continue
+                try:
+                    temp_c = float(raw_val)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(st, dict):
+                    raw_ts = st.get("lu") or st.get("lc")
+                    if raw_ts is None:
+                        continue
+                    dt_utc = dt_util.utc_from_timestamp(float(raw_ts))
+                else:
+                    dt_utc = getattr(st, "last_updated", None) or getattr(
+                        st, "last_changed", None
+                    )
+                    if dt_utc is None:
+                        continue
+                samples.append((dt_util.as_local(dt_utc), temp_c))
+
+            if not samples:
+                return
+
+            now_ts = time.time()
+            learned = analyze_dhw_history(samples, scan_ts=now_ts)
+            if learned.total_days <= 0:
+                return
+
+            async with self._energy_lock_for(hp_hash):
+                state = self.get_energy_state(hp_hash)
+                # Preserve any draw hours already observed live today.
+                if (
+                    state.dhw_profile.last_day_iso == learned.last_day_iso
+                    and state.dhw_profile.today_draw_hours
+                ):
+                    learned.today_draw_hours = sorted(
+                        set(learned.today_draw_hours)
+                        | set(state.dhw_profile.today_draw_hours)
+                    )
+                state.dhw_profile = learned
+                await self._async_save_energy_state()
+
+            cfg = self.get_energy_config()
+            vt_w = parse_time_windows(cfg.hdo_vt_schedule)
+            wk_s, wk_e, _ = compute_night_dhw_window(learned, False, vt_w)
+            we_s, we_e, _ = compute_night_dhw_window(learned, True, vt_w)
+            _LOGGER.info(
+                "Learned DHW night setback for %s from 14d history (%d weekday / %d weekend days): weekday=%s, weekend=%s",
+                hp_hash,
+                learned.weekday_days,
+                learned.weekend_days,
+                format_hour_window(wk_s, wk_e),
+                format_hour_window(we_s, we_e),
+            )
+            self.async_update_listeners()
+        except Exception as err:  # noqa: BLE001 - optional recorder component
+            _LOGGER.debug(
+                "DHW 14-day history learning skipped for %s: %s", hp_hash, err
+            )
+
     async def async_set_energy_enabled(self, hp_hash: str, enable: bool) -> None:
         """Enable/disable FVE + HDO optimization, saving/restoring boiler setpoint."""
         async with self._energy_lock_for(hp_hash):
@@ -2452,13 +2556,29 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 else None
             )
 
+            now_ts = time.time()
+            dhw_profile_changed = False
+            if snap.current_boiler_temp is not None:
+                dhw_profile_changed = record_live_boiler_sample(
+                    state, now_ts, now_local, float(snap.current_boiler_temp)
+                )
+
+            if state.enabled and config.night_dhw_enabled:
+                last_scan = state.dhw_profile.last_history_scan_ts
+                if last_scan is None or (now_ts - last_scan) >= DHW_HISTORY_RESCAN_S:
+                    state.dhw_profile.last_history_scan_ts = now_ts
+                    dhw_profile_changed = True
+                    self.hass.async_create_task(
+                        self._async_learn_dhw_from_history(hp_hash)
+                    )
+
             prev_sig = (
                 state.solar_active,
                 state.paused_boiler_by_energy,
                 state.paused_heating_by_energy,
             )
             inputs = EnergyInputs(
-                now_ts=time.time(),
+                now_ts=now_ts,
                 now_local=now_local,
                 vacation_active=self.get_vacation_state(hp_hash).active,
                 boiler_on=boiler_on,
@@ -2528,7 +2648,7 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.paused_boiler_by_energy,
                 state.paused_heating_by_energy,
             )
-            if wrote or cur_sig != prev_sig:
+            if wrote or cur_sig != prev_sig or dhw_profile_changed:
                 await self._async_save_energy_state()
 
         self.async_update_listeners()

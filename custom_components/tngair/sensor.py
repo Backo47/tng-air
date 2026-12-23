@@ -528,6 +528,7 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
             "defer_start_hour": cfg.defer_start_hour,
             "defer_fallback_hour": cfg.defer_fallback_hour,
             "eco_boiler_temp": cfg.eco_boiler_temp,
+            "night_dhw_enabled": cfg.night_dhw_enabled,
             "midday_boiler_enabled": cfg.midday_boiler_enabled,
             "vt_boiler_off": cfg.vt_boiler_off,
             "vt_heating_pause": cfg.vt_heating_pause,
@@ -545,6 +546,12 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "battery_vt_bypass": decision.battery_vt_bypass,
                     "vt_pause_blocked_reason": decision.vt_pause_blocked_reason,
                     "sunny_day_expected": decision.sunny_day_expected,
+                    "night_dhw_active": decision.night_dhw_active,
+                    "night_dhw_end_hour": decision.night_dhw_end_hour,
+                    "night_dhw_window_weekday": decision.night_dhw_window_weekday,
+                    "night_dhw_window_weekend": decision.night_dhw_window_weekend,
+                    "night_dhw_learned": decision.night_dhw_learned,
+                    "night_dhw_days": decision.night_dhw_days,
                 }
             )
         return attrs

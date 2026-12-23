@@ -71,9 +71,9 @@ const I18N = {
     sch_indoor: "VNITŘNÍ JEDNOTKA",
     sch_refrigerant: "CHLADIVO",
     sch_water_out: "Výstup: {t}",
-    sch_water_ret: "Zpátečka: {t}",
-    sch_water_ret_dt: "Zpátečka: {t} · ΔT {dt}",
-    sch_valve: "3-C VENTIL",
+    sch_water_ret: "Zp. {t}",
+    sch_water_ret_dt: "Zp. {t} · ΔT {dt}",
+    sch_valve: "3-C",
     sch_acc: "AKUMULACE",
     sch_house: "DŮM / TOPENÍ",
     sch_boiler: "BOJLER TUV",
@@ -113,12 +113,14 @@ const I18N = {
     energy_label: "FVE/HDO",
     energy_solar_surplus: "Solární ohřev",
     energy_solar_deferral: "Čeká na slunce",
+    energy_night_dhw_eco: "Noční TUV",
     energy_high_tariff: "VT útlum",
     energy_vt_battery_bypass: "VT · baterie",
     energy_pre_high_tariff: "Předehřev NT",
     energy_midday_cop_boost: "Polední ohřev",
     energy_title_solar_surplus: "☀ Solární přebytek — nahřívám ze slunce",
     energy_title_solar_deferral: "☀ Očekává se slunce — bojler čeká na FVE",
+    energy_title_night_dhw_eco: "🌙 Noční útlum TUV — bojler v úsporném režimu",
     energy_title_high_tariff: "⚡ Vysoký tarif (VT) — úsporný útlum",
     energy_title_vt_battery_bypass: "🔋 Vysoký tarif (VT) — běží z nabité baterie",
     energy_title_pre_high_tariff: "⚡ Předehřev před vysokým tarifem",
@@ -126,11 +128,16 @@ const I18N = {
     energy_title_paused_vacation: "✈ Optimalizace FVE / HDO pozastavena (Dovolená)",
     energy_title_normal: "☀ Optimalizace FVE / HDO aktivní",
     energy_sub_deferral: "Bojler odložen na {t} °C · pojistka nejpozději v {h}:00",
+    energy_sub_night_dhw: "Bojler snížen na {t} °C · ranní dohřev v {h}:00",
     energy_sub_surplus: "Bojler → {t} °C · topení {off} °C",
     energy_sub_vt: "Útlum topení {off} °C · bojler {t} °C",
     energy_sub_vt_bypass: "Baterie ≥ {soc} % · čerpadlo bez VT omezení",
     energy_sub_pre_vt: "Předehřev topení {off} °C před příchodem VT",
     energy_sub_midday: "Bojler → {t} °C v nejteplejších hodinách dne",
+    energy_tag_night_dhw_same: "🌙 Noc TUV: {wk} ({src})",
+    energy_tag_night_dhw_split: "🌙 Noc TUV: Po–Pá {wk} · So–Ne {we} ({src})",
+    energy_night_src_learned: "naučeno",
+    energy_night_src_default: "výchozí",
     energy_tag_boiler_paused: "Bojler ve VT vypnut",
     energy_tag_heating_paused: "Topení ve VT pozastaveno",
     energy_tag_vt_guard_outdoor: "Pauza topení blokována (mráz)",
@@ -217,9 +224,9 @@ const I18N = {
     sch_indoor: "INDOOR UNIT",
     sch_refrigerant: "REFRIGERANT",
     sch_water_out: "Outlet: {t}",
-    sch_water_ret: "Return: {t}",
-    sch_water_ret_dt: "Return: {t} · ΔT {dt}",
-    sch_valve: "3-WAY VALVE",
+    sch_water_ret: "Ret. {t}",
+    sch_water_ret_dt: "Ret. {t} · ΔT {dt}",
+    sch_valve: "3-W",
     sch_acc: "ACCUMULATION",
     sch_house: "HOUSE / HEATING",
     sch_boiler: "DHW BOILER",
@@ -259,12 +266,14 @@ const I18N = {
     energy_label: "PV/HDO",
     energy_solar_surplus: "Solar boost",
     energy_solar_deferral: "Waiting for sun",
+    energy_night_dhw_eco: "Night DHW",
     energy_high_tariff: "High tariff",
     energy_vt_battery_bypass: "VT · battery",
     energy_pre_high_tariff: "Pre-heat NT",
     energy_midday_cop_boost: "Midday COP",
     energy_title_solar_surplus: "☀ PV surplus — boosting from solar",
     energy_title_solar_deferral: "☀ Sunny forecast — boiler waiting for PV",
+    energy_title_night_dhw_eco: "🌙 Night DHW eco — boiler lowered overnight",
     energy_title_high_tariff: "⚡ High tariff (VT) — setback active",
     energy_title_vt_battery_bypass: "🔋 High tariff (VT) — running from charged battery",
     energy_title_pre_high_tariff: "⚡ Pre-heating before high tariff",
@@ -272,11 +281,16 @@ const I18N = {
     energy_title_paused_vacation: "✈ PV / HDO optimization paused (Vacation)",
     energy_title_normal: "☀ PV / HDO optimization active",
     energy_sub_deferral: "Boiler deferred to {t} °C · fallback at {h}:00",
+    energy_sub_night_dhw: "Boiler lowered to {t} °C · reheating at {h}:00",
     energy_sub_surplus: "Boiler → {t} °C · heating {off} °C",
     energy_sub_vt: "Heating setback {off} °C · boiler {t} °C",
     energy_sub_vt_bypass: "Battery ≥ {soc}% · no VT restriction",
     energy_sub_pre_vt: "Pre-heating {off} °C ahead of high tariff",
     energy_sub_midday: "Boiler → {t} °C during warmest daytime hours",
+    energy_tag_night_dhw_same: "🌙 Night DHW: {wk} ({src})",
+    energy_tag_night_dhw_split: "🌙 Night DHW: Mon–Fri {wk} · Sat–Sun {we} ({src})",
+    energy_night_src_learned: "learned",
+    energy_night_src_default: "default",
     energy_tag_boiler_paused: "Boiler paused in VT",
     energy_tag_heating_paused: "Heating paused in VT",
     energy_tag_vt_guard_outdoor: "Heating pause blocked (frost)",
@@ -1482,63 +1496,63 @@ class TngAirHeatPumpCard extends HTMLElement {
 
     return `
       <div class="schematic-wrap">
-        <svg viewBox="0 0 460 228" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
-          <!-- Top-left: Outdoor unit -->
-          <rect x="6" y="8" width="152" height="78" rx="12" class="sch-box ${defrostActive ? "sch-defrost" : fanActive ? "sch-active" : ""}" />
-          <circle cx="32" cy="47" r="16" class="sch-fan-ring" />
-          <g class="sch-fan ${fanActive ? "spinning" : ""} ${defrostActive ? "is-defrost" : ""}" style="transform-origin: 32px 47px">
-            <path d="M32 47 C27 36, 37 34, 32 47 C43 42, 45 52, 32 47 C37 58, 27 60, 32 47 C21 52, 19 42, 32 47 Z" fill="currentColor" />
+        <svg viewBox="0 0 460 194" class="schematic-svg" aria-label="${escapeHtml(t(lang, "sch_aria"))}">
+          <!-- Left-top: Outdoor unit -->
+          <rect x="6" y="8" width="144" height="72" rx="12" class="sch-box ${defrostActive ? "sch-defrost" : fanActive ? "sch-active" : ""}" />
+          <circle cx="30" cy="44" r="15" class="sch-fan-ring" />
+          <g class="sch-fan ${fanActive ? "spinning" : ""} ${defrostActive ? "is-defrost" : ""}" style="transform-origin: 30px 44px">
+            <path d="M30 44 C25 34, 35 32, 30 44 C40 39, 42 49, 30 44 C35 54, 25 56, 30 44 C20 49, 18 39, 30 44 Z" fill="currentColor" />
           </g>
-          <text x="104" y="26" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
-          <text x="104" y="48" class="sch-val-lg">${fmtTemp(airTemp)}</text>
-          ${compBadge ? `<text x="104" y="68" class="sch-sub ${defrostActive ? "sch-defrost-lbl" : fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
+          <text x="98" y="25" class="sch-lbl">${escapeHtml(t(lang, "sch_outside"))}</text>
+          <text x="98" y="46" class="sch-val-lg">${fmtTemp(airTemp)}</text>
+          ${compBadge ? `<text x="98" y="65" class="sch-sub ${defrostActive ? "sch-defrost-lbl" : fanActive ? "sch-comp-on" : ""}">${escapeHtml(compBadge)}</text>` : ""}
 
-          <!-- Refrigerant pipe: Outdoor -> Indoor -->
-          <line x1="158" y1="47" x2="248" y2="47" stroke="${refrigerantStroke}" stroke-width="3" class="${refFlowCls}" />
-          <text x="203" y="34" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_refrigerant"))}</text>
+          <!-- Vertical refrigerant pipe: Outdoor -> Indoor -->
+          <line x1="78" y1="80" x2="78" y2="114" stroke="${refrigerantStroke}" stroke-width="3" class="${refFlowCls}" />
+          <text x="42" y="100" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_refrigerant"))}</text>
           ${
             refrigerantTemp !== null
-              ? `<text x="203" y="65" class="sch-pipe-val ${refValCls}">${fmtTemp(refrigerantTemp)}</text>`
+              ? `<text x="112" y="101" class="sch-pipe-val ${refValCls}">${fmtTemp(refrigerantTemp)}</text>`
               : ""
           }
 
-          <!-- Top-right: Indoor unit (heat exchanger) -->
-          <rect x="248" y="8" width="206" height="78" rx="12" class="sch-box ${indoorBoxCls}" />
-          <text x="351" y="26" class="sch-lbl">${escapeHtml(t(lang, "sch_indoor"))}</text>
-          <text x="351" y="48" class="sch-val">${escapeHtml(t(lang, "sch_water_out", { t: fmtTemp(indoorOutVal) }))}</text>
-          ${indoorSubtitle ? `<text x="351" y="68" class="sch-sub">${escapeHtml(indoorSubtitle)}</text>` : ""}
+          <!-- Left-bottom: Indoor unit (heat exchanger) -->
+          <rect x="6" y="114" width="144" height="72" rx="12" class="sch-box ${indoorBoxCls}" />
+          <text x="78" y="131" class="sch-lbl">${escapeHtml(t(lang, "sch_indoor"))}</text>
+          <text x="78" y="152" class="sch-val">${escapeHtml(t(lang, "sch_water_out", { t: fmtTemp(indoorOutVal) }))}</text>
+          ${indoorSubtitle ? `<text x="78" y="171" class="sch-sub">${escapeHtml(indoorSubtitle)}</text>` : ""}
 
           <!-- Water pipe: Indoor unit -> 3-way valve -->
-          <path d="M286 86 L286 97 L151 97 L151 106" fill="none" stroke="${indoorOutStroke}" stroke-width="3" class="${indoorOutFlowCls}" />
+          <path d="M150 150 L184 150 L184 114" fill="none" stroke="${indoorOutStroke}" stroke-width="3" class="${indoorOutFlowCls}" />
 
           <!-- 3-way valve -->
-          <circle cx="151" cy="120" r="14" class="sch-box sch-valve" />
-          <path d="M151 108 L151 120" stroke="${indoorOutStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <path d="M151 120 L139 120" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <path d="M151 120 L163 120" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
-          <circle cx="151" cy="120" r="2.8" fill="var(--primary-text-color, #e2e8f0)" />
-          <text x="151" y="144" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
+          <circle cx="184" cy="98" r="16" class="sch-box sch-valve" />
+          <path d="M184 110 L184 98" stroke="${indoorOutStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M184 98 L184 86" stroke="${heatStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M184 98 L196 98" stroke="${boilerStroke}" stroke-width="2.5" stroke-linecap="round" />
+          <circle cx="184" cy="98" r="2.8" fill="var(--primary-text-color, #e2e8f0)" />
+          <text x="184" y="75" class="sch-valve-lbl">${escapeHtml(t(lang, "sch_valve"))}</text>
 
-          <!-- Left branch: 3-way valve -> Boiler -->
-          <path d="M137 120 L71 120 L71 150" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerFlowActive ? "flow-line" : ""}" />
-          <rect x="6" y="150" width="130" height="72" rx="12" class="sch-box ${boilerFlowActive ? "sch-boiler-on" : ""}" />
-          <text x="71" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
-          <text x="71" y="190" class="sch-val-lg">${fmtTemp(boilerTemp)}</text>
-          <text x="71" y="209" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
-
-          <!-- Right branch: 3-way valve -> Accumulation -->
-          <path d="M165 120 L231 120 L231 150" fill="none" stroke="${heatStroke}" stroke-width="3" class="${accFlowActive ? "flow-line" : ""}" />
-          <rect x="162" y="150" width="138" height="72" rx="12" class="sch-box ${accFlowActive ? "sch-heat-on" : ""}" />
-          <text x="231" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
-          <text x="231" y="190" class="sch-val-lg">${fmtTemp(accTemp)}</text>
-          <text x="231" y="209" class="sch-sub">${escapeHtml(accSubtitle)}</text>
+          <!-- Upper branch: 3-way valve -> Accumulation -->
+          <path d="M184 82 L184 44 L220 44" fill="none" stroke="${heatStroke}" stroke-width="3" class="${accFlowActive ? "flow-line" : ""}" />
+          <rect x="220" y="8" width="114" height="72" rx="12" class="sch-box ${accFlowActive ? "sch-heat-on" : ""}" />
+          <text x="277" y="25" class="sch-lbl">${escapeHtml(t(lang, "sch_acc"))}</text>
+          <text x="277" y="47" class="sch-val-lg">${fmtTemp(accTemp)}</text>
+          <text x="277" y="66" class="sch-sub">${escapeHtml(accSubtitle)}</text>
 
           <!-- Pipe: Accumulation -> House / Heating -->
-          <line x1="300" y1="186" x2="326" y2="186" stroke="${houseStroke}" stroke-width="3" class="${houseFlowActive ? "flow-line" : ""}" />
-          <rect x="326" y="150" width="128" height="72" rx="12" class="sch-box ${houseFlowActive ? "sch-heat-on" : ""}" />
-          <text x="390" y="167" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
-          <text x="390" y="190" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
-          <text x="390" y="209" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
+          <line x1="334" y1="44" x2="356" y2="44" stroke="${houseStroke}" stroke-width="3" class="${houseFlowActive ? "flow-line" : ""}" />
+          <rect x="356" y="8" width="98" height="72" rx="12" class="sch-box ${houseFlowActive ? "sch-heat-on" : ""}" />
+          <text x="405" y="25" class="sch-lbl">${escapeHtml(t(lang, "sch_house"))}</text>
+          <text x="405" y="47" class="sch-val-lg">${fmtTemp(roomTemp)}</text>
+          <text x="405" y="66" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(targetTemp)}</text>
+
+          <!-- Lower branch: 3-way valve -> Boiler -->
+          <path d="M200 98 L208 98 L208 150 L220 150" fill="none" stroke="${boilerStroke}" stroke-width="3" class="${boilerFlowActive ? "flow-line" : ""}" />
+          <rect x="220" y="114" width="114" height="72" rx="12" class="sch-box ${boilerFlowActive ? "sch-boiler-on" : ""}" />
+          <text x="277" y="131" class="sch-lbl">${escapeHtml(t(lang, "sch_boiler"))}</text>
+          <text x="277" y="153" class="sch-val-lg">${fmtTemp(boilerTemp)}</text>
+          <text x="277" y="172" class="sch-sub">${escapeHtml(t(lang, "sch_target"))}: ${fmtTemp(boilerSetpoint, 0)}</text>
         </svg>
       </div>
     `;
@@ -1866,6 +1880,11 @@ class TngAirHeatPumpCard extends HTMLElement {
         t: targetB,
         h: a.defer_fallback_hour ?? 11,
       });
+    } else if (mode === "night_dhw_eco") {
+      subtitle = t(lang, "energy_sub_night_dhw", {
+        t: targetB,
+        h: a.night_dhw_end_hour ?? 5,
+      });
     } else if (mode === "solar_surplus") {
       subtitle = t(lang, "energy_sub_surplus", {
         t: targetB,
@@ -1922,6 +1941,31 @@ class TngAirHeatPumpCard extends HTMLElement {
     if (a.battery_soc !== null && a.battery_soc !== undefined) {
       metaPills.push(t(lang, "energy_bat", { soc: Math.round(Number(a.battery_soc)) }));
     }
+    if (a.night_dhw_enabled && a.night_dhw_window_weekday) {
+      const src = t(
+        lang,
+        a.night_dhw_learned ? "energy_night_src_learned" : "energy_night_src_default"
+      );
+      if (
+        a.night_dhw_window_weekend &&
+        a.night_dhw_window_weekend !== a.night_dhw_window_weekday
+      ) {
+        metaPills.push(
+          t(lang, "energy_tag_night_dhw_split", {
+            wk: a.night_dhw_window_weekday,
+            we: a.night_dhw_window_weekend,
+            src,
+          })
+        );
+      } else {
+        metaPills.push(
+          t(lang, "energy_tag_night_dhw_same", {
+            wk: a.night_dhw_window_weekday,
+            src,
+          })
+        );
+      }
+    }
     if (a.paused_boiler) {
       metaPills.push(t(lang, "energy_tag_boiler_paused"));
     }
@@ -1938,7 +1982,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         ? "is-solar"
         : mode === "high_tariff"
           ? "is-vt"
-          : mode === "solar_deferral" || mode === "pre_high_tariff"
+          : mode === "solar_deferral" || mode === "pre_high_tariff" || mode === "night_dhw_eco"
             ? "is-defer"
             : "";
 
