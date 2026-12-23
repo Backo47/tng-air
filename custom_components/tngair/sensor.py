@@ -510,6 +510,8 @@ class TngAirAdaptiveOffsetSensor(TngAirEntity, SensorEntity):
             "status": decision.status if decision else ("active" if state.enabled else "disabled"),
             "baseline_curve": state.baseline_curve,
             "recommended_curve": recommended_curve,
+            "room_temp_aggregation": cfg.room_temp_aggregation,
+            "room_temp_sensors_used": self.coordinator.get_room_sensors_used(self._hp_hash),
             "learned_buckets_count": len(state.learned_buckets),
             "learned_buckets": learned_map,
         }
@@ -622,6 +624,13 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "night_dhw_lead_min": decision.night_dhw_lead_min,
                     "midday_dynamic_hours": decision.midday_dynamic_hours,
                     "defer_reason": decision.defer_reason,
+                    "pv_forecast_target_kwh": decision.pv_forecast_target_kwh,
+                    "pv_forecast_net_kwh": decision.pv_forecast_net_kwh,
+                    "legionella_active": decision.legionella_active,
+                    "legionella_due": decision.legionella_due,
+                    "days_since_legionella": decision.days_since_legionella,
+                    "summer_standby_active": decision.summer_standby_active,
+                    "outdoor_avg_24h": decision.outdoor_avg_24h,
                 }
             )
         return attrs

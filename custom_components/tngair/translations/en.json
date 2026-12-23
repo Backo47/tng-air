@@ -98,6 +98,14 @@
         "auto": "Self-learning from usage history (recommended)",
         "manual": "Manual (fixed hours)"
       }
+    },
+    "adaptive_room_temp_aggregation": {
+      "options": {
+        "average": "Average of selected sensors",
+        "min": "Coldest room (min)",
+        "max": "Warmest room (max)",
+        "median": "Median (outlier-resistant)"
+      }
     }
   },
   "entity": {
@@ -177,6 +185,8 @@
           "vt_battery_bypass": "High tariff (from battery)",
           "pre_high_tariff": "Pre-heat before VT",
           "midday_cop_boost": "Midday boiler boost (COP)",
+          "legionella": "Anti-Legionella disinfection",
+          "summer_standby": "Summer standby (heating off)",
           "paused_vacation": "Paused (Vacation)"
         }
       }
@@ -193,6 +203,9 @@
       },
       "settings_pending": {
         "name": "Awaiting confirmation"
+      },
+      "pump_anomaly": {
+        "name": "Operational anomaly"
       },
       "compressor_running": {
         "name": "Compressor running"
@@ -344,13 +357,15 @@
               "adaptive_outdoor_temp_entity": "External outdoor temperature sensor (optional)",
               "adaptive_outdoor_humidity_entity": "External outdoor humidity sensor (optional)",
               "adaptive_weather_entity": "Weather / forecast entity (optional)",
-              "adaptive_room_temp_entity": "Room temperature sensor (optional)"
+              "adaptive_room_temp_entities": "Room temperature sensors (Zigbee etc., optional)",
+              "adaptive_room_temp_aggregation": "Room temperature aggregation mode"
             },
             "data_description": {
               "adaptive_outdoor_temp_entity": "Leave empty to use the heat pump's own outdoor sensor.",
               "adaptive_outdoor_humidity_entity": "Compensates frost/defrost capacity loss around -2 to +6 °C with high humidity.",
               "adaptive_weather_entity": "Accounts for clouds, wind, humidity fallback, and 3-6h hourly temperature forecast.",
-              "adaptive_room_temp_entity": "Leave empty to use the TnG-Air room thermostat."
+              "adaptive_room_temp_entities": "Select one or more room sensors (empty = use TnG-Air thermostat).",
+              "adaptive_room_temp_aggregation": "Choose whether to control from average, median, or coldest selected room."
             }
           },
           "limits": {
@@ -361,11 +376,13 @@
               "adaptive_min_water_temp": "Minimum heating water temperature",
               "adaptive_max_water_temp": "Maximum heating water temperature",
               "adaptive_max_offset": "Maximum curve shift (±)",
-              "adaptive_update_interval": "Minimum write interval to heat pump"
+              "adaptive_update_interval": "Minimum write interval to heat pump",
+              "anomaly_notifications": "HA notifications on operational anomalies"
             },
             "data_description": {
               "adaptive_max_offset": "Maximum °C shift allowed above or below your baseline equitherm curve.",
-              "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes."
+              "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes.",
+              "anomaly_notifications": "Shows a persistent notification on stale data (>10 min), short-cycling, low ΔT, or large room temp drop."
             }
           }
         }
@@ -402,12 +419,20 @@
             "description": "Lowers boiler target to eco minimum in the evening before a forecasted sunny day (with morning fallback).",
             "data": {
               "energy_defer_enabled": "Defer evening boiler heating before a sunny day",
+              "energy_pv_forecast_today_entity": "PV forecast today (Solcast / Forecast.Solar, optional)",
+              "energy_pv_forecast_tomorrow_entity": "PV forecast tomorrow (Solcast / Forecast.Solar, optional)",
+              "energy_pv_forecast_min_kwh": "Minimum net PV forecast for boiler deferral (kWh)",
+              "energy_battery_capacity_kwh": "Battery capacity (kWh, for recharge deduction)",
               "energy_defer_start_hour": "Evening boiler deferral start hour",
               "energy_defer_fallback_hour": "Morning fallback hour — latest restore to normal temp",
               "energy_eco_boiler_temp": "Eco minimum boiler temperature (deferral / night / VT)"
             },
             "data_description": {
-              "energy_defer_enabled": "Uses the weather entity from Adaptive equitherm settings. Lowers boiler target to eco minimum when tomorrow is forecasted sunny.",
+              "energy_defer_enabled": "When kWh forecast sensors (Solcast / Forecast.Solar) are set, they take priority over the weather icon.",
+              "energy_pv_forecast_today_entity": "Sensor with today's remaining / total PV energy forecast in kWh.",
+              "energy_pv_forecast_tomorrow_entity": "Sensor with tomorrow's PV energy forecast in kWh.",
+              "energy_pv_forecast_min_kwh": "Defers boiler only when forecast minus estimated battery recharge exceeds this threshold.",
+              "energy_battery_capacity_kwh": "Used to deduct energy needed to charge battery back to minimum SoC.",
               "energy_defer_fallback_hour": "Automatically restores normal boiler temperature if PV surplus has not started by this hour."
             }
           },
@@ -462,6 +487,22 @@
             "data_description": {
               "energy_vt_boiler_off": "Turns DHW heating completely OFF during high tariff and automatically restores it afterward (unless tank temp drops below safety floor).",
               "energy_vt_heating_pause": "Turns house heating OFF during short VT windows (e.g. 1 h) and restores it afterward. Works best together with Pre-heat boost."
+            }
+          },
+          "seasonal_legionella": {
+            "name": "Anti-Legionella & seasonal summer / winter",
+            "description": "Smart thermal boiler disinfection during PV surplus / warmest NT and automatic seasonal heating shutdown.",
+            "data": {
+              "energy_legionella_enabled": "Smart Anti-Legionella cycle",
+              "energy_legionella_interval_days": "Disinfection interval (days)",
+              "energy_legionella_temp": "Boiler disinfection target temperature",
+              "energy_seasonal_enabled": "Automatic summer / winter switch (24h average)",
+              "energy_summer_off_temp": "Turn heating off above 24h average temp",
+              "energy_winter_on_temp": "Turn heating on below 24h average temp"
+            },
+            "data_description": {
+              "energy_legionella_enabled": "Periodically boosts DHW boiler to target temperature during PV surplus or warmest midday NT hour.",
+              "energy_seasonal_enabled": "Automatically turns house heating off in spring (DHW continues) and back on in autumn with hysteresis."
             }
           }
         }

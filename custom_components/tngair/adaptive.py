@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import math
+import statistics
 from typing import Any
 
 from .api.models import EQUITHERM_POINTS, interpolate_equitherm
@@ -227,6 +228,8 @@ class AdaptiveConfig:
     outdoor_humidity_entity: str | None = None
     weather_entity: str | None = None
     room_temp_entity: str | None = None
+    room_temp_entities: list[str] = field(default_factory=list)
+    room_temp_aggregation: str = "average"
     aggressiveness: str = "balanced"
     min_water_temp: int = 20
     max_water_temp: int = 50
@@ -483,6 +486,80 @@ def recommend_calibrated_curve(
     if out == base:
         return None
     return out
+
+
+def aggregate_room_temperatures(
+    readings: dict[str, float],
+    mode: str = "average",
+) -> float | None:
+    """Aggregate multiple room temperature sensors (average/min/max/median)."""
+    if not readings:
+        return None
+    vals = [float(v) for v in readings.values()]
+    if mode == "min":
+        return round(min(vals), 2)
+    if mode == "max":
+        return round(max(vals), 2)
+    if mode == "median":
+        return round(float(statistics.median(vals)), 2)
+    return round(sum(vals) / len(vals), 2)
+
+
+def evaluate_anomalies(
+    *,
+    now_ts: float,
+    last_data_ts: float | None,
+    is_local_mode: bool,
+    short_cycling: bool,
+    compressor_hz: int | None,
+    compressor_running_min: float | None,
+    defrost_active: bool,
+    delta_t: float | None,
+    heating_on: bool,
+    vacation_active: bool,
+    room_temp: float | None,
+    target_room_temp: float | None,
+) -> dict[str, Any]:
+    """Detect operational anomalies from live telemetry without external sensors."""
+    anomalies: list[str] = []
+    details: dict[str, Any] = {}
+
+    if is_local_mode and last_data_ts is not None and (now_ts - last_data_ts) > 600.0:
+        stale_min = round((now_ts - last_data_ts) / 60.0, 1)
+        anomalies.append("data_stale")
+        details["data_stale_minutes"] = stale_min
+
+    if short_cycling:
+        anomalies.append("short_cycling")
+
+    if (
+        compressor_hz is not None
+        and compressor_hz >= 40
+        and compressor_running_min is not None
+        and compressor_running_min >= 10.0
+        and not defrost_active
+        and delta_t is not None
+        and delta_t < 1.5
+    ):
+        anomalies.append("low_delta_t")
+        details["delta_t"] = round(delta_t, 2)
+        details["compressor_hz"] = compressor_hz
+
+    if (
+        heating_on
+        and not vacation_active
+        and room_temp is not None
+        and target_room_temp is not None
+        and (target_room_temp - room_temp) >= 2.0
+    ):
+        anomalies.append("room_temp_drop")
+        details["room_drop_c"] = round(target_room_temp - room_temp, 2)
+
+    return {
+        "active": bool(anomalies),
+        "anomalies": anomalies,
+        "details": details,
+    }
 
 
 @dataclass

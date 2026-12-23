@@ -32,6 +32,8 @@ ENERGY_MODES: list[str] = [
     "vt_battery_bypass",
     "pre_high_tariff",
     "midday_cop_boost",
+    "legionella",
+    "summer_standby",
     "paused_vacation",
 ]
 
@@ -70,6 +72,14 @@ DHW_MIN_POST_VT_PREHEAT_MIN = 45  # Min NT minutes after VT before morning draw.
 DHW_DEFAULT_WEEKDAY_WINDOW_MIN = (22 * 60, 5 * 60)
 DHW_DEFAULT_WEEKEND_WINDOW_MIN = (23 * 60, 6 * 60)
 DHW_HISTORY_RESCAN_S = 86400.0  # Refresh from HA recorder once every 24 hours.
+
+# Smart Anti-Legionella & automatic Summer/Winter seasonal switch (v0.16.0).
+LEGIONELLA_HOLD_S = 600.0  # 10 min at >= target - 1 °C confirms disinfection.
+LEGIONELLA_OVERDUE_GRACE_DAYS = 3
+SEASONAL_SAMPLE_INTERVAL_S = 1800.0
+SEASONAL_WINDOW_S = 86400.0
+SEASONAL_MIN_SAMPLES = 12
+SEASONAL_MIN_SPAN_S = 43200.0
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -222,6 +232,19 @@ class EnergyConfig:
     vt_pause_max_room_drop: float = 0.5
     vt_battery_bypass_soc: int = 60
 
+    pv_forecast_today_entity: str | None = None
+    pv_forecast_tomorrow_entity: str | None = None
+    pv_forecast_min_kwh: float = 8.0
+    battery_capacity_kwh: float = 10.0
+
+    legionella_enabled: bool = False
+    legionella_interval_days: int = 14
+    legionella_temp: int = 60
+
+    seasonal_enabled: bool = False
+    summer_off_temp: float = 16.0
+    winter_on_temp: float = 14.0
+
 
 @dataclass
 class EnergyInputs:
@@ -247,6 +270,8 @@ class EnergyInputs:
     heating_boost: bool = False
     today_hourly_temps: list[tuple[int, float]] | None = None
     morning_sunny_ratio: float | None = None
+    pv_forecast_today_kwh: float | None = None
+    pv_forecast_tomorrow_kwh: float | None = None
 
 
 @dataclass
@@ -286,6 +311,14 @@ class EnergyDecision:
     night_dhw_lead_min: int | None = None
     midday_dynamic_hours: list[int] | None = None
     defer_reason: str | None = None
+    # v0.16.0 Solcast/Forecast.Solar, Anti-Legionella & seasonal switch diagnostics
+    pv_forecast_target_kwh: float | None = None
+    pv_forecast_net_kwh: float | None = None
+    legionella_active: bool = False
+    legionella_due: bool = False
+    days_since_legionella: float | None = None
+    summer_standby_active: bool = False
+    outdoor_avg_24h: float | None = None
 
 
 def format_minute_time(minute_of_day: int) -> str:
@@ -1003,6 +1036,73 @@ def compute_night_dhw_window(
 
 
 @dataclass
+class SeasonalTracker:
+    """Rolling 24-hour outdoor temperature average for automatic Summer/Winter switch."""
+
+    samples: list[tuple[float, float]] = field(default_factory=list)
+    summer_standby_active: bool = False
+    # Runtime-only manual override latch (not persisted).
+    manual_override_until: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "samples": [
+                [round(float(ts), 1), round(float(t), 2)]
+                for ts, t in self.samples[-48:]
+            ],
+            "summer_standby_active": bool(self.summer_standby_active),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> SeasonalTracker:
+        if not isinstance(data, dict):
+            return cls()
+        raw = data.get("samples") or []
+        samples: list[tuple[float, float]] = []
+        if isinstance(raw, list):
+            for item in raw[-48:]:
+                if (
+                    isinstance(item, (list, tuple))
+                    and len(item) == 2
+                    and isinstance(item[0], (int, float))
+                    and isinstance(item[1], (int, float))
+                ):
+                    samples.append((float(item[0]), float(item[1])))
+        return cls(
+            samples=samples,
+            summer_standby_active=bool(data.get("summer_standby_active", False)),
+        )
+
+
+def record_outdoor_temp_for_season(
+    state: EnergyState, now_ts: float, outdoor_temp: float | None
+) -> bool:
+    """Sample outdoor temperature every 30 min for the rolling 24h seasonal average."""
+    if outdoor_temp is None:
+        return False
+    tr = state.seasonal
+    if tr.samples and (now_ts - tr.samples[-1][0]) < SEASONAL_SAMPLE_INTERVAL_S:
+        return False
+    cutoff = now_ts - SEASONAL_WINDOW_S
+    tr.samples = [(ts, t) for ts, t in tr.samples if ts >= cutoff][-47:]
+    tr.samples.append((round(now_ts, 1), round(float(outdoor_temp), 2)))
+    return True
+
+
+def compute_24h_avg_outdoor_temp(
+    state: EnergyState, now_ts: float
+) -> float | None:
+    """Return 24h average outdoor temperature once >=12 samples span >=12 h."""
+    cutoff = now_ts - SEASONAL_WINDOW_S
+    valid = [(ts, t) for ts, t in state.seasonal.samples if ts >= cutoff]
+    if len(valid) < SEASONAL_MIN_SAMPLES:
+        return None
+    if (valid[-1][0] - valid[0][0]) < SEASONAL_MIN_SPAN_S:
+        return None
+    return round(sum(t for _, t in valid) / len(valid), 2)
+
+
+@dataclass
 class EnergyState:
     """Persisted per-pump FVE + HDO optimizer state."""
 
@@ -1021,8 +1121,12 @@ class EnergyState:
     boiler_heat_profile: BoilerHeatProfile = field(default_factory=BoilerHeatProfile)
     pv_profile: PVYieldProfile = field(default_factory=PVYieldProfile)
     cooling_profile: HouseCoolingProfile = field(default_factory=HouseCoolingProfile)
+    last_legionella_ts: float | None = None
+    legionella_active: bool = False
+    seasonal: SeasonalTracker = field(default_factory=SeasonalTracker)
     recent_boiler_samples: list[tuple[float, float]] = field(default_factory=list)
     # Runtime-only guard hysteresis, learning trackers & manual override state (not persisted).
+    legionella_hot_since_ts: float | None = None
     dhw_heat_start_ts: float | None = None
     dhw_heat_start_temp: float | None = None
     dhw_heat_outdoor_temp: float | None = None
@@ -1052,6 +1156,9 @@ class EnergyState:
             "boiler_heat_profile": self.boiler_heat_profile.to_dict(),
             "pv_profile": self.pv_profile.to_dict(),
             "cooling_profile": self.cooling_profile.to_dict(),
+            "last_legionella_ts": self.last_legionella_ts,
+            "legionella_active": bool(self.legionella_active),
+            "seasonal": self.seasonal.to_dict(),
         }
 
     @classmethod
@@ -1087,6 +1194,13 @@ class EnergyState:
             ),
             pv_profile=PVYieldProfile.from_dict(data.get("pv_profile")),
             cooling_profile=HouseCoolingProfile.from_dict(data.get("cooling_profile")),
+            last_legionella_ts=(
+                float(data["last_legionella_ts"])
+                if data.get("last_legionella_ts") is not None
+                else None
+            ),
+            legionella_active=bool(data.get("legionella_active", False)),
+            seasonal=SeasonalTracker.from_dict(data.get("seasonal")),
         )
 
 
@@ -1131,6 +1245,8 @@ def evaluate_energy(
         state.manual_vt_heating_override = False
         state.manual_boiler_temp_override_mode = None
         state.manual_boiler_temp_override_until = None
+        state.legionella_active = False
+        state.legionella_hot_since_ts = None
 
         # Restore any switches paused during VT unless Vacation itself turns boiler off.
         vac_boiler_on: bool | None = None
@@ -1267,7 +1383,28 @@ def evaluate_energy(
         state.surplus_since_ts = None
         state.deficit_since_ts = None
 
-    # --- 2. HDO Tariff (NT / VT) & battery VT bypass evaluation ------------
+    # --- 2. HDO Tariff (NT / VT), Solcast/Forecast.Solar kWh & battery bypass
+    target_pv_kwh = (
+        inputs.pv_forecast_tomorrow_kwh
+        if inputs.now_local.hour >= config.defer_start_hour
+        else inputs.pv_forecast_today_kwh
+    )
+    bat_need_kwh = (
+        max(
+            0.0,
+            (float(config.min_battery_soc) - inputs.battery_soc)
+            / 100.0
+            * float(config.battery_capacity_kwh),
+        )
+        if config.battery_capacity_kwh > 0.0 and inputs.battery_soc is not None
+        else 0.0
+    )
+    net_pv_kwh = (
+        round(max(0.0, target_pv_kwh - bat_need_kwh), 2)
+        if target_pv_kwh is not None
+        else None
+    )
+
     vt_windows = parse_time_windows(config.hdo_vt_schedule)
     minute_of_day = inputs.now_local.hour * 60 + inputs.now_local.minute
     if inputs.hdo_low_tariff is not None:
@@ -1275,10 +1412,21 @@ def evaluate_energy(
     else:
         is_high_tariff = is_minute_in_windows(minute_of_day, vt_windows)
 
+    if inputs.now_local.hour < 12 and inputs.pv_forecast_today_kwh is not None:
+        bypass_sunny: bool | None = (
+            inputs.pv_forecast_today_kwh >= float(config.pv_forecast_min_kwh)
+        )
+    elif inputs.now_local.hour >= 15 and inputs.pv_forecast_tomorrow_kwh is not None:
+        bypass_sunny = (
+            inputs.pv_forecast_tomorrow_kwh >= float(config.pv_forecast_min_kwh)
+        )
+    else:
+        bypass_sunny = inputs.sunny_day_expected
+
     effective_vt_bypass_soc = compute_effective_vt_bypass_soc(
         config.vt_battery_bypass_soc,
         inputs.now_local.hour,
-        inputs.sunny_day_expected,
+        bypass_sunny,
     )
     if (
         is_high_tariff
@@ -1353,7 +1501,14 @@ def evaluate_energy(
         solar_deferral_active = True
         defer_reason = "morning_pv_extend"
     elif in_defer_span:
-        if pv_yield_low:
+        if net_pv_kwh is not None:
+            if net_pv_kwh >= float(config.pv_forecast_min_kwh):
+                solar_deferral_active = True
+                defer_reason = "pv_forecast_kwh"
+            else:
+                solar_deferral_active = False
+                defer_reason = "pv_forecast_low"
+        elif pv_yield_low:
             solar_deferral_active = False
             defer_reason = "pv_yield_low"
         elif early_morning_abort:
@@ -1497,6 +1652,63 @@ def evaluate_energy(
         heating_offset = 0.0
         target_boiler = baseline_boiler
 
+    # --- 4b. Smart Anti-Legionella disinfection cycle ---------------------
+    legionella_due = False
+    days_since_legionella: float | None = None
+    if config.legionella_enabled:
+        leg_target = min(MAX_BOILER_TEMP_C, int(config.legionella_temp))
+        if inputs.boiler_temperature is not None:
+            if inputs.boiler_temperature >= float(leg_target):
+                state.last_legionella_ts = inputs.now_ts
+                state.legionella_active = False
+                state.legionella_hot_since_ts = None
+            elif inputs.boiler_temperature >= float(leg_target) - 1.0:
+                if state.legionella_hot_since_ts is None:
+                    state.legionella_hot_since_ts = inputs.now_ts
+                elif (inputs.now_ts - state.legionella_hot_since_ts) >= LEGIONELLA_HOLD_S:
+                    state.last_legionella_ts = inputs.now_ts
+                    state.legionella_active = False
+                    state.legionella_hot_since_ts = None
+            else:
+                state.legionella_hot_since_ts = None
+
+        if state.last_legionella_ts is not None:
+            days_since_legionella = round(
+                (inputs.now_ts - state.last_legionella_ts) / 86400.0, 1
+            )
+        legionella_due = (
+            state.last_legionella_ts is None
+            or (inputs.now_ts - state.last_legionella_ts)
+            >= float(config.legionella_interval_days) * 86400.0
+        )
+        legionella_overdue = (
+            state.last_legionella_ts is not None
+            and (inputs.now_ts - state.last_legionella_ts)
+            >= float(config.legionella_interval_days + LEGIONELLA_OVERDUE_GRACE_DAYS)
+            * 86400.0
+        )
+        if (
+            legionella_due
+            and not is_high_tariff
+            and inputs.boiler_on
+            and (
+                state.solar_active
+                or midday_cop_active
+                or (legionella_overdue and 10 <= inputs.now_local.hour <= 16)
+            )
+        ):
+            state.legionella_active = True
+
+        if state.legionella_active and (
+            not is_high_tariff or state.solar_active or battery_vt_bypass
+        ):
+            target_boiler = leg_target
+            if mode != "solar_surplus":
+                mode = "legionella"
+    else:
+        state.legionella_active = False
+        state.legionella_hot_since_ts = None
+
     # --- 5. High-tariff switch pausing (boiler_on / heating_on) + safety ---
     target_boiler_on: bool | None = None
     should_write_boiler_on = False
@@ -1631,6 +1843,36 @@ def evaluate_energy(
             if not should_write_heating_on:
                 state.paused_heating_by_energy = False
 
+    # --- 5c. Automatic Summer / Winter seasonal switch ---------------------
+    outdoor_avg_24h = compute_24h_avg_outdoor_temp(state, inputs.now_ts)
+    if config.seasonal_enabled:
+        if outdoor_avg_24h is not None:
+            if (
+                not state.seasonal.summer_standby_active
+                and outdoor_avg_24h >= float(config.summer_off_temp)
+                and (
+                    state.seasonal.manual_override_until is None
+                    or inputs.now_ts >= state.seasonal.manual_override_until
+                )
+            ):
+                state.seasonal.summer_standby_active = True
+                state.paused_heating_by_energy = False
+            elif (
+                state.seasonal.summer_standby_active
+                and outdoor_avg_24h <= float(config.winter_on_temp)
+            ):
+                state.seasonal.summer_standby_active = False
+                target_heating_on = True
+                should_write_heating_on = inputs.heating_on is False
+        if state.seasonal.summer_standby_active:
+            target_heating_on = False
+            should_write_heating_on = inputs.heating_on is True
+            heating_offset = 0.0
+            if mode == "normal":
+                mode = "summer_standby"
+    elif state.seasonal.summer_standby_active:
+        state.seasonal.summer_standby_active = False
+
     # --- 6. Boiler setpoint write decision (when enabled, changed, & rate-safe)
     if state.manual_boiler_temp_override_mode is not None:
         if mode != state.manual_boiler_temp_override_mode or (
@@ -1700,4 +1942,13 @@ def evaluate_energy(
         night_dhw_lead_min=preheat_lead_min if eff_night_mode == "auto" else None,
         midday_dynamic_hours=midday_dynamic_hours,
         defer_reason=defer_reason,
+        pv_forecast_target_kwh=(
+            round(target_pv_kwh, 2) if target_pv_kwh is not None else None
+        ),
+        pv_forecast_net_kwh=net_pv_kwh,
+        legionella_active=state.legionella_active,
+        legionella_due=legionella_due,
+        days_since_legionella=days_since_legionella,
+        summer_standby_active=state.seasonal.summer_standby_active,
+        outdoor_avg_24h=outdoor_avg_24h,
     )

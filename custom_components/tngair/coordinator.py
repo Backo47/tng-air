@@ -24,8 +24,10 @@ from .adaptive import (
     AdaptiveDecision,
     AdaptiveInputs,
     AdaptiveState,
+    aggregate_room_temperatures,
     compute_compressor_health_summary,
     evaluate_adaptive,
+    evaluate_anomalies,
     normalize_curve,
     recommend_calibrated_curve,
     record_compressor_sample,
@@ -49,6 +51,7 @@ from .energy import (
     record_live_boiler_sample,
     record_live_cooling_sample,
     record_live_pv_sample,
+    record_outdoor_temp_for_season,
 )
 from .api import (
     BasicSettings,
@@ -74,12 +77,16 @@ from .const import (
     CONF_ADAPTIVE_MIN_WATER_TEMP,
     CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY,
     CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY,
+    CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+    CONF_ADAPTIVE_ROOM_TEMP_ENTITIES,
     CONF_ADAPTIVE_ROOM_TEMP_ENTITY,
     CONF_ADAPTIVE_UPDATE_INTERVAL,
     CONF_ADAPTIVE_WEATHER_ENTITY,
+    CONF_ANOMALY_NOTIFICATIONS,
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
+    CONF_ENERGY_BATTERY_CAPACITY_KWH,
     CONF_ENERGY_BATTERY_SOC_ENTITY,
     CONF_ENERGY_DEFER_ENABLED,
     CONF_ENERGY_DEFER_FALLBACK_HOUR,
@@ -89,6 +96,9 @@ from .const import (
     CONF_ENERGY_GRID_POWER_ENTITY,
     CONF_ENERGY_HDO_ENTITY,
     CONF_ENERGY_HDO_VT_SCHEDULE,
+    CONF_ENERGY_LEGIONELLA_ENABLED,
+    CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+    CONF_ENERGY_LEGIONELLA_TEMP,
     CONF_ENERGY_MIDDAY_BOILER_BOOST,
     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
     CONF_ENERGY_MIDDAY_END_HOUR,
@@ -99,10 +109,15 @@ from .const import (
     CONF_ENERGY_NIGHT_DHW_MODE,
     CONF_ENERGY_NIGHT_DHW_START_HOUR,
     CONF_ENERGY_PRE_VT_BOOST,
+    CONF_ENERGY_PV_FORECAST_MIN_KWH,
+    CONF_ENERGY_PV_FORECAST_TODAY_ENTITY,
+    CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
+    CONF_ENERGY_SEASONAL_ENABLED,
     CONF_ENERGY_SOLAR_BOILER_TEMP,
     CONF_ENERGY_SOLAR_HEATING_BOOST,
+    CONF_ENERGY_SUMMER_OFF_TEMP,
     CONF_ENERGY_SURPLUS_START_W,
     CONF_ENERGY_SURPLUS_STOP_W,
     CONF_ENERGY_VT_BATTERY_BYPASS_SOC,
@@ -113,6 +128,7 @@ from .const import (
     CONF_ENERGY_VT_HEATING_PAUSE,
     CONF_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
     CONF_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+    CONF_ENERGY_WINTER_ON_TEMP,
     CONF_LOCAL_HOST,
     CONF_LOCAL_PORT,
     CONF_PASSWORD,
@@ -122,15 +138,21 @@ from .const import (
     DEFAULT_ADAPTIVE_MAX_OFFSET,
     DEFAULT_ADAPTIVE_MAX_WATER_TEMP,
     DEFAULT_ADAPTIVE_MIN_WATER_TEMP,
+    DEFAULT_ADAPTIVE_ROOM_TEMP_AGGREGATION,
     DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
+    DEFAULT_ANOMALY_NOTIFICATIONS,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
+    DEFAULT_ENERGY_BATTERY_CAPACITY_KWH,
     DEFAULT_ENERGY_DEFER_ENABLED,
     DEFAULT_ENERGY_DEFER_FALLBACK_HOUR,
     DEFAULT_ENERGY_DEFER_START_HOUR,
     DEFAULT_ENERGY_ECO_BOILER_TEMP,
     DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
     DEFAULT_ENERGY_HDO_VT_SCHEDULE,
+    DEFAULT_ENERGY_LEGIONELLA_ENABLED,
+    DEFAULT_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+    DEFAULT_ENERGY_LEGIONELLA_TEMP,
     DEFAULT_ENERGY_MIDDAY_BOILER_BOOST,
     DEFAULT_ENERGY_MIDDAY_BOILER_ENABLED,
     DEFAULT_ENERGY_MIDDAY_END_HOUR,
@@ -141,9 +163,12 @@ from .const import (
     DEFAULT_ENERGY_NIGHT_DHW_MODE,
     DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
     DEFAULT_ENERGY_PRE_VT_BOOST,
+    DEFAULT_ENERGY_PV_FORECAST_MIN_KWH,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
+    DEFAULT_ENERGY_SEASONAL_ENABLED,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
     DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
+    DEFAULT_ENERGY_SUMMER_OFF_TEMP,
     DEFAULT_ENERGY_SURPLUS_START_W,
     DEFAULT_ENERGY_SURPLUS_STOP_W,
     DEFAULT_ENERGY_VT_BATTERY_BYPASS_SOC,
@@ -154,6 +179,7 @@ from .const import (
     DEFAULT_ENERGY_VT_HEATING_PAUSE,
     DEFAULT_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
     DEFAULT_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+    DEFAULT_ENERGY_WINTER_ON_TEMP,
     DEFAULT_LOCAL_HOST,
     DEFAULT_LOCAL_PORT,
     DEFAULT_POOL_TEMP,
@@ -162,6 +188,7 @@ from .const import (
     DOMAIN,
     ENERGY_STORE_VERSION,
     EQUIT_CURVE_CUSTOM,
+    EVENT_ANOMALY,
     HEATING_MODE_EQUITHERM,
     LOCAL_PENDING_MAX_CYCLES,
     LOCAL_STATE_STORE_VERSION,
@@ -317,6 +344,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         self._energy_decisions: dict[str, EnergyDecision] = {}
         self._energy_locks: dict[str, asyncio.Lock] = {}
         self._sunny_cache: tuple[float, str, str, bool | None] | None = None
+        self._room_sensors_used: dict[str, dict[str, float]] = {}
+        self._anomalies: dict[str, dict[str, Any]] = {}
+        self._notified_anomalies: dict[str, set[str]] = {}
 
         self._local_store: Store[dict[str, Any]] = Store(
             hass, LOCAL_STATE_STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.local"
@@ -793,6 +823,119 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         )
         if defrost_changed or comp_changed:
             self.hass.async_create_task(self._async_save_adaptive_state())
+        self.hass.async_create_task(self._async_check_anomalies(hp_hash))
+
+    def get_room_sensors_used(self, hp_hash: str) -> dict[str, float]:
+        """Return the last aggregated external room temperature sensor readings."""
+        return dict(self._room_sensors_used.get(hp_hash, {}))
+
+    def get_anomalies(self, hp_hash: str) -> dict[str, Any]:
+        """Return the latest operational anomaly evaluation for ``hp_hash``."""
+        return dict(
+            self._anomalies.get(hp_hash)
+            or {"active": False, "anomalies": [], "details": {}}
+        )
+
+    async def _async_check_anomalies(
+        self, hp_hash: str, *, data_override: TngAirData | None = None
+    ) -> None:
+        """Evaluate operational anomalies and emit edge-triggered HA event/notification."""
+        data = data_override or self.data
+        if data is None:
+            return
+        snap = data.snapshots.get(hp_hash)
+        if snap is None:
+            return
+        basic = data.basic_settings.get(hp_hash)
+        tel = data.local_telemetry.get(hp_hash)
+        tid = snap.raw.get("ThermostatId")
+        thermostat = data.thermostats.get(tid) if tid else None
+        ad_cfg = self.get_adaptive_config()
+        ad_state = self.get_adaptive_state(hp_hash)
+        now_ts = time.time()
+
+        room_temp, _ = self._read_aggregated_room_temp(ad_cfg)
+        if room_temp is None:
+            room_temp = (
+                thermostat.current_temperature
+                if thermostat is not None
+                else snap.room_temperature
+            )
+        target_room = (
+            thermostat.active_target_temperature(dt_util.now())
+            if thermostat is not None
+            else None
+        )
+        health = compute_compressor_health_summary(ad_state.compressor_health, now_ts)
+        running_min: float | None = None
+        if ad_state.compressor_health.running_since_ts is not None:
+            running_min = (now_ts - ad_state.compressor_health.running_since_ts) / 60.0
+
+        last_ts = snap.last_data.timestamp() if snap.last_data is not None else None
+        result = evaluate_anomalies(
+            now_ts=now_ts,
+            last_data_ts=last_ts,
+            is_local_mode=self.is_local_mode,
+            short_cycling=bool(health["short_cycling_detected"]),
+            compressor_hz=tel.compressor_freq_hz if tel is not None else None,
+            compressor_running_min=running_min,
+            defrost_active=bool(tel.defrost_active) if tel is not None else False,
+            delta_t=round(tel.op_temp_1 - tel.op_temp_2, 1) if tel is not None else None,
+            heating_on=bool(basic.heating_on) if basic is not None else snap.heating_on,
+            vacation_active=self.get_vacation_state(hp_hash).active,
+            room_temp=room_temp,
+            target_room_temp=target_room,
+        )
+        self._anomalies[hp_hash] = result
+
+        cur_set = set(result["anomalies"])
+        prev_set = self._notified_anomalies.get(hp_hash, set())
+        if cur_set == prev_set:
+            return
+        self._notified_anomalies[hp_hash] = cur_set
+
+        new_items = sorted(cur_set - prev_set)
+        if new_items:
+            self.hass.bus.async_fire(
+                EVENT_ANOMALY,
+                {
+                    "heat_pump_hash": hp_hash,
+                    "anomalies": sorted(cur_set),
+                    "new_anomalies": new_items,
+                    "details": result["details"],
+                },
+            )
+
+        if bool(
+            self._opt_or_data(CONF_ANOMALY_NOTIFICATIONS, DEFAULT_ANOMALY_NOTIFICATIONS)
+        ):
+            notif_id = f"tngair_anomaly_{hp_hash[:8]}"
+            try:
+                if cur_set:
+                    labels = ", ".join(sorted(cur_set))
+                    self.hass.async_create_task(
+                        self.hass.services.async_call(
+                            "persistent_notification",
+                            "create",
+                            {
+                                "notification_id": notif_id,
+                                "title": f"TnG-Air ({snap.description}): anomálie provozu",
+                                "message": f"Zjištěny anomálie: {labels}. Detaily: {result['details']}",
+                            },
+                            blocking=False,
+                        )
+                    )
+                else:
+                    self.hass.async_create_task(
+                        self.hass.services.async_call(
+                            "persistent_notification",
+                            "dismiss",
+                            {"notification_id": notif_id},
+                            blocking=False,
+                        )
+                    )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Could not update anomaly notification: %s", err)
 
     # --- Cloud polling & auth ---------------------------------------------
 
@@ -970,6 +1113,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         )
         if self.connection_mode == MODE_CLOUD:
             for hp_hash in snapshots:
+                self.hass.async_create_task(
+                    self._async_check_anomalies(hp_hash, data_override=data)
+                )
                 if (
                     self.get_adaptive_state(hp_hash).enabled
                     or self.get_energy_state(hp_hash).enabled
@@ -1575,8 +1721,54 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
 
     # --- Adaptive equitherm control ---------------------------------------
 
+    def _read_aggregated_room_temp(
+        self, config: AdaptiveConfig
+    ) -> tuple[float | None, dict[str, float]]:
+        """Read and aggregate one or more configured external room temperature sensors."""
+        entities: list[str] = list(config.room_temp_entities or [])
+        if not entities and config.room_temp_entity:
+            entities = [config.room_temp_entity]
+        readings: dict[str, float] = {}
+        for eid in entities:
+            val = self._read_ha_float(eid)
+            if val is not None:
+                readings[eid] = round(val, 2)
+        agg = aggregate_room_temperatures(readings, config.room_temp_aggregation)
+        return agg, readings
+
+    def _read_ha_energy_kwh(self, entity_id: str | None) -> float | None:
+        """Read a HA energy sensor and normalize Wh/kWh/MWh to kWh."""
+        if not entity_id:
+            return None
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unknown", "unavailable", "none", ""):
+            return None
+        try:
+            val = float(st.state)
+        except (TypeError, ValueError):
+            return None
+        unit = (
+            str((st.attributes or {}).get("unit_of_measurement") or "kWh")
+            .strip()
+            .lower()
+        )
+        if unit == "wh":
+            return val / 1000.0
+        if unit == "mwh":
+            return val * 1000.0
+        return val
+
     def get_adaptive_config(self) -> AdaptiveConfig:
         """Read adaptive equitherm configuration from config entry options."""
+        raw_rooms = self._opt_or_data(CONF_ADAPTIVE_ROOM_TEMP_ENTITIES, None)
+        single_room = self._opt_or_data(CONF_ADAPTIVE_ROOM_TEMP_ENTITY, None) or None
+        room_list: list[str] = []
+        if isinstance(raw_rooms, list):
+            room_list = [str(x).strip() for x in raw_rooms if x and str(x).strip()]
+        elif isinstance(raw_rooms, str) and raw_rooms.strip():
+            room_list = [raw_rooms.strip()]
+        if not room_list and single_room:
+            room_list = [single_room]
         return AdaptiveConfig(
             outdoor_temp_entity=self._opt_or_data(
                 CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY, None
@@ -1588,8 +1780,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             or None,
             weather_entity=self._opt_or_data(CONF_ADAPTIVE_WEATHER_ENTITY, None)
             or None,
-            room_temp_entity=self._opt_or_data(CONF_ADAPTIVE_ROOM_TEMP_ENTITY, None)
-            or None,
+            room_temp_entity=single_room or (room_list[0] if len(room_list) == 1 else None),
+            room_temp_entities=room_list,
+            room_temp_aggregation=str(
+                self._opt_or_data(
+                    CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                    DEFAULT_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                )
+            ),
             aggressiveness=str(
                 self._opt_or_data(
                     CONF_ADAPTIVE_AGGRESSIVENESS, DEFAULT_ADAPTIVE_AGGRESSIVENESS
@@ -2032,8 +2230,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         async with self._adaptive_lock_for(hp_hash):
             state = self.get_adaptive_state(hp_hash)
 
-            # Determine active room temperature & target setpoint.
-            ext_room = self._read_ha_float(config.room_temp_entity)
+            # Determine active room temperature (supports multi-room aggregation).
+            ext_room, room_readings = self._read_aggregated_room_temp(config)
+            self._room_sensors_used[hp_hash] = room_readings
             room_temp = (
                 ext_room
                 if ext_room is not None
@@ -2328,6 +2527,62 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     DEFAULT_ENERGY_VT_BATTERY_BYPASS_SOC,
                 )
             ),
+            pv_forecast_today_entity=self._opt_or_data(
+                CONF_ENERGY_PV_FORECAST_TODAY_ENTITY, None
+            )
+            or None,
+            pv_forecast_tomorrow_entity=self._opt_or_data(
+                CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY, None
+            )
+            or None,
+            pv_forecast_min_kwh=float(
+                self._opt_or_data(
+                    CONF_ENERGY_PV_FORECAST_MIN_KWH,
+                    DEFAULT_ENERGY_PV_FORECAST_MIN_KWH,
+                )
+            ),
+            battery_capacity_kwh=float(
+                self._opt_or_data(
+                    CONF_ENERGY_BATTERY_CAPACITY_KWH,
+                    DEFAULT_ENERGY_BATTERY_CAPACITY_KWH,
+                )
+            ),
+            legionella_enabled=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_LEGIONELLA_ENABLED,
+                    DEFAULT_ENERGY_LEGIONELLA_ENABLED,
+                )
+            ),
+            legionella_interval_days=int(
+                self._opt_or_data(
+                    CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+                    DEFAULT_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+                )
+            ),
+            legionella_temp=int(
+                self._opt_or_data(
+                    CONF_ENERGY_LEGIONELLA_TEMP,
+                    DEFAULT_ENERGY_LEGIONELLA_TEMP,
+                )
+            ),
+            seasonal_enabled=bool(
+                self._opt_or_data(
+                    CONF_ENERGY_SEASONAL_ENABLED,
+                    DEFAULT_ENERGY_SEASONAL_ENABLED,
+                )
+            ),
+            summer_off_temp=float(
+                self._opt_or_data(
+                    CONF_ENERGY_SUMMER_OFF_TEMP,
+                    DEFAULT_ENERGY_SUMMER_OFF_TEMP,
+                )
+            ),
+            winter_on_temp=float(
+                self._opt_or_data(
+                    CONF_ENERGY_WINTER_ON_TEMP,
+                    DEFAULT_ENERGY_WINTER_ON_TEMP,
+                )
+            ),
         )
 
     def get_energy_state(self, hp_hash: str) -> EnergyState:
@@ -2413,6 +2668,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
         if heating_on is not None:
             state.baseline_heating_on = bool(heating_on)
             state.paused_heating_by_energy = False
+            if heating_on is True and state.seasonal.summer_standby_active:
+                state.seasonal.summer_standby_active = False
+                state.seasonal.manual_override_until = time.time() + 86400.0
             if heating_on is True and in_vt:
                 state.manual_vt_heating_override = True
             elif heating_on is False:
@@ -2809,7 +3067,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             outdoor_temp = (
                 ext_outdoor if ext_outdoor is not None else snap.air_temperature
             )
-            ext_room = self._read_ha_float(adaptive_cfg.room_temp_entity)
+            ext_room, room_readings = self._read_aggregated_room_temp(adaptive_cfg)
+            self._room_sensors_used[hp_hash] = room_readings
             room_temp = (
                 ext_room
                 if ext_room is not None
@@ -2857,6 +3116,14 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                     state, now_ts, heating_on, room_temp, outdoor_temp
                 )
                 or dhw_profile_changed
+            )
+            dhw_profile_changed = (
+                record_outdoor_temp_for_season(state, now_ts, outdoor_temp)
+                or dhw_profile_changed
+            )
+            pv_fc_today = self._read_ha_energy_kwh(config.pv_forecast_today_entity)
+            pv_fc_tomorrow = self._read_ha_energy_kwh(
+                config.pv_forecast_tomorrow_entity
             )
 
             today_hourly_temps: list[tuple[int, float]] | None = None
@@ -2919,6 +3186,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 sunny_day_expected=sunny_expected,
                 today_hourly_temps=today_hourly_temps,
                 morning_sunny_ratio=morning_sunny_ratio,
+                pv_forecast_today_kwh=pv_fc_today,
+                pv_forecast_tomorrow_kwh=pv_fc_tomorrow,
             )
             decision = evaluate_energy(state, config, inputs)
             self._energy_decisions[hp_hash] = decision

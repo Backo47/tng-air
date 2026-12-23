@@ -16,8 +16,9 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 | **Ovládání cílové teploty** (climate entita) | ✅ |
 | **Ovládání topení/bojleru/bazénu + teploty** | ✅ |
 | **Ekvitermní režim a uživatelská křivka** | ✅ |
-| **Adaptivní ekvitermní řízení (PI + vlhkost + počasí + samoučení)** | ✅ |
-| **Optimalizace FVE + HDO (přebytky, odklad bojleru, samoučící noční útlum TUV, NT/VT pauzy, bateriový bypass, polední COP)** | ✅ |
+| **Adaptivní ekvitermní řízení (PI + vlhkost/defrost + více pokojových čidel + samoučení + autokalibrace)** | ✅ |
+| **Optimalizace FVE + HDO (Solcast/Forecast.Solar kWh, přebytky, odklad bojleru, noční útlum TUV, NT/VT pauzy, Anti-Legionella, léto/zima)** | ✅ |
+| **Diagnostika kompresoru, hlídání anomálií a jednoklikový export diagnostiky (`diagnostics.py`)** | ✅ |
 | **Režim Dovolená + vlastní Lovelace karta** | ✅ |
 | **Lokální čtení + Cloud ovládání (`local_read_cloud_write`)** | ✅ |
 | **Lokální ovládání (`hybrid`, `local_offline`)** | ✅ |
@@ -25,8 +26,8 @@ portál [tngsmart.cz](https://tngsmart.cz). Vzniklo reverse-engineeringem provoz
 ## Entity (na každé čerpadlo)
 
 **Climate:** termostat domu — nastavení cílové teploty (krok 0,5 °C, respektuje denní/noční rozvrh), zapnutí/vypnutí topení (`HEAT` / `OFF`) a předvolby (`Standard`, `Dovolená`, `Boost`, `Rozvrh`).
-**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, **adaptivní korekce ekvitermu** (s detailním rozpadem složek `PI`, vlhkost, počasí, předpověď, naučeno, FVE/HDO), **stav optimalizace FVE / HDO**, **provozní stav** (`Vypnuto` / `Pohotovost` / `Topí` / `Ohřívá bojler` / `Topí + Bojler` / `Odmrazování` / `Dovolená`), čas posledních dat (diagnostika) — a v lokálních režimech (`local_read_cloud_write`, `hybrid`, `local_offline`) navíc 4 provozní teploty (`op_temp_1..4`), **teplotní spád ΔT** (`výstup − zpátečka`), **frekvence kompresoru (Hz)**, **doba běhu čerpadla (uptime)** a diagnostický senzor **stavových bitů čerpadla** (`plain[3]` v hexu + jednotlivé bity `bit0..bit7`).
-**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení" (diagnostika) a v lokálních režimech **Kompresor běží**, **3cestný ventil (bojler)**, **Oběhové čerpadlo domu** (`plain[3] & 0x02`) a **Odmrazování** (detekce reverzního odmrazování venkovní jednotky).
+**Sensor:** venkovní teplota, teplota v místnosti, teplota topné vody, teplota bojleru, teplota akumulace, vypočtená cílová teplota topné vody podle ekvitermní křivky, **adaptivní korekce ekvitermu** (s detailním rozpadem složek `PI`, vlhkost/defrost, počasí, předpověď, naučeno, FVE/HDO, `recommended_curve` a přehledem agregovaných pokojových čidel), **stav optimalizace FVE / HDO** (včetně Solcast/Forecast.Solar předpovědi kWh, dynamických COP hodin, Anti-Legionella a letního režimu), **provozní stav** (`Vypnuto` / `Pohotovost` / `Topí` / `Ohřívá bojler` / `Topí + Bojler` / `Odmrazování` / `Dovolená`), čas posledních dat (diagnostika) — a v lokálních režimech (`local_read_cloud_write`, `hybrid`, `local_offline`) navíc 4 provozní teploty (`op_temp_1..4`), **teplotní spád ΔT** (`výstup − zpátečka`), **frekvence kompresoru (Hz)**, **doba běhu čerpadla (uptime)**, diagnostický senzor **stavových bitů čerpadla** (`plain[3]` v hexu + jednotlivé bity `bit0..bit7`) a **starty kompresoru (24 h)** (průměrná délka cyklu, krátké cyklování, počet defrostů a průměrné ΔT).
+**Binary sensor:** topení, ohřev bojleru, ekvitermní režim, „Čeká na potvrzení“ (diagnostika), **Anomálie provozu** (výpadek dat >10 min, krátké cyklování, nízké ΔT, velký pokles teploty v místnosti — emituje event `tngair_anomaly` a volitelné HA notifikace) a v lokálních režimech **Kompresor běží**, **3cestný ventil (bojler)**, **Oběhové čerpadlo domu** (`plain[3] & 0x02`) a **Odmrazování** (detekce reverzního odmrazování venkovní jednotky).
 **Select:** režim vytápění (`Konstantní teplota` / `Ekviterm`), ekvitermní křivka (`Křivka 1`–`5` / `Vlastní` — podporováno lokálně i přes cloud).
 **Switch:** vytápění domu, ohřev bojleru, ohřev bazénu, boost vytápění, boost bojleru, boost bazénu, ochrana akumulace, nouzový režim, denní/noční rozvrh, režim Dovolená, vypnutí bojleru při dovolené, **adaptivní ekvitermní řízení**, **optimalizace FVE a HDO**.
 **Number:** teplota topné vody (konstantní režim), teplota bojleru, teplota bazénu, noční teplota, teplota pro dovolenou a 5 bodů uživatelské ekvitermní křivky (`+20`, `+10`, `0`, `-10`, `-20 °C`).
@@ -37,7 +38,9 @@ Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (b
 - Živé SVG split schéma toku tepla (venkovní jednotka → chladivo → vnitřní jednotka s výstupní vodou, zpátečkou a ΔT → 3cestný ventil → akumulace / dům a bojler)
 - Ovládání termostatu, režimu **Dovolená** (uloží původní teploty i stav bojleru a po vypnutí je obnoví), boostů a ohřevu bojleru
 - **Interaktivní editor týdenního rozvrhu (7 × 24 h)** s tažením přes hodiny, rychlým kopírováním (`Po → Po–Pá`, `So → So–Ne`) a přímým uložením do čerpadla
-- **Interaktivní editor ekvitermní křivky** s tažením bodů, hromadným uložením a zobrazením výchozí vs. adaptivně posunuté křivky
+- **Interaktivní editor ekvitermní křivky** s tažením bodů, hromadným uložením, zobrazením výchozí vs. adaptivně posunuté křivky a tlačítkem **Použít křivku** pro autokalibraci z naučených pásem
+- Přehled FVE/HDO (včetně dynamických COP hodin a předpovědi kWh), lišta zdraví kompresoru/defrostů a výstražný banner při anomáliích provozu
+- Nativní export diagnostiky (*Nastavení → Zařízení a služby → TnG-Air → Stáhnout diagnostiku*) s automatickou anonymizací citlivých údajů (`diagnostics.py`)
 - 24h graf průběhu teplot s přepínáním jednotlivých křivek
 
 ## Služby
@@ -46,6 +49,7 @@ Integrace automaticky registruje vlastní kartu `custom:tngair-heatpump-card` (b
 - `tngair.set_equitherm_curve` — nastaví všechny body ekvitermní křivky (`p20`, `p10`, `p0`, `m10`, `m20`), volitelně i `heating_mode` a `equit_curve`, v jediném read-modify-write požadavku.
 - `tngair.update_settings` — hromadně změní více parametrů čerpadla najednou bez rizika `TngAirPendingError` mezi jednotlivými změnami.
 - `tngair.reset_adaptive_learning` — vynuluje naučená teplotní pásma a integrační složku adaptivního ekvitermního řízení (základní křivka zůstane zachována).
+- `tngair.apply_learned_curve` — zapíše doporučenou 5bodovou kalibrovanou ekvitermní křivku vypočtenou z naučených pásem do čerpadla a čistě vynuluje korekce.
 - `tngair.set_diagnostics` — diagnostika lokálního protokolu (logování surových rámců, mutace cloudových zápisů), viz [Diagnostika lokálního zápisu](#diagnostika-lokálního-zápisu).
 
 ## Instalace a režimy připojení

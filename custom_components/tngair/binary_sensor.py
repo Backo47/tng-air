@@ -14,6 +14,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import TngAirConfigEntry
 from .api import HeatPumpSnapshot
@@ -71,6 +72,7 @@ async def async_setup_entry(
                     for description in BINARY_SENSORS
                 )
                 new_entities.append(TngAirPendingBinarySensor(coordinator, hp_hash))
+                new_entities.append(TngAirAnomalyBinarySensor(coordinator, hp_hash))
 
         for hp_hash in coordinator.data.local_telemetry:
             if hp_hash not in known_local:
@@ -111,6 +113,53 @@ class TngAirBinarySensor(TngAirEntity, BinarySensorEntity):
         """Return the current boolean state from the snapshot."""
         snap = self.snapshot
         return self.entity_description.value_fn(snap) if snap else None
+
+
+class TngAirAnomalyBinarySensor(TngAirEntity, BinarySensorEntity):
+    """Diagnostic problem sensor flagging stale data, short-cycling, low ΔT, or room drop."""
+
+    _attr_translation_key = "pump_anomaly"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, hp_hash: str) -> None:
+        """Initialise the anomaly binary sensor."""
+        super().__init__(coordinator, hp_hash)
+        self._attr_unique_id = f"{hp_hash}_pump_anomaly"
+
+    def _effective(self) -> dict[str, Any]:
+        info = self.coordinator.get_anomalies(self._hp_hash)
+        anomalies = list(info.get("anomalies", []))
+        details = dict(info.get("details", {}))
+        snap = self.snapshot
+        if (
+            self.coordinator.is_local_mode
+            and snap is not None
+            and snap.last_data is not None
+        ):
+            age_s = (dt_util.utcnow() - snap.last_data).total_seconds()
+            if age_s > 600.0 and "data_stale" not in anomalies:
+                anomalies.append("data_stale")
+                details["data_stale_minutes"] = round(age_s / 60.0, 1)
+        return {
+            "active": bool(anomalies),
+            "anomalies": anomalies,
+            "details": details,
+        }
+
+    @property
+    def is_on(self) -> bool:
+        """True when any operational anomaly is active."""
+        return bool(self._effective()["active"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose active anomaly codes and diagnostic details."""
+        eff = self._effective()
+        return {
+            "anomalies": eff["anomalies"],
+            "details": eff["details"],
+        }
 
 
 class TngAirPendingBinarySensor(TngAirEntity, BinarySensorEntity):

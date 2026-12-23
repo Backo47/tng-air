@@ -1752,6 +1752,209 @@ def main() -> None:
     legacy_en = energy.EnergyState.from_dict({"enabled": True, "baseline_boiler_temp": 50})
     check("legacy dicts load cleanly", (legacy_ad.defrost_events, legacy_en.boiler_heat_profile.buckets, legacy_en.pv_profile.peak_w_by_month, legacy_en.cooling_profile.buckets), ([], {}, {}, {}))
 
+    # 12. v0.16.0 features (multi-room, anomalies, Solcast kWh, Anti-Legionella, seasonal)
+    print("\nv0.16.0 features (multi-room, anomalies, Solcast kWh, Anti-Legionella, seasonal):")
+
+    # 12a. Multi-room temperature aggregation
+    rooms = {"sensor.living": 21.6, "sensor.bedroom": 20.4, "sensor.kitchen": 24.5, "sensor.kids": 21.0}
+    check("multi-room average", adaptive.aggregate_room_temperatures(rooms, "average"), 21.88)
+    check("multi-room min", adaptive.aggregate_room_temperatures(rooms, "min"), 20.4)
+    check("multi-room max", adaptive.aggregate_room_temperatures(rooms, "max"), 24.5)
+    check("multi-room median ignores kitchen spike", adaptive.aggregate_room_temperatures(rooms, "median"), 21.3)
+    check("multi-room empty -> None", adaptive.aggregate_room_temperatures({}, "average"), None)
+
+    # 12b. Anomaly evaluation (stale, short-cycle, low delta_t, room drop)
+    an_bad = adaptive.evaluate_anomalies(
+        now_ts=2000.0,
+        last_data_ts=1200.0,  # 800s > 600s
+        is_local_mode=True,
+        short_cycling=True,
+        compressor_hz=50,
+        compressor_running_min=15.0,
+        defrost_active=False,
+        delta_t=1.0,
+        heating_on=True,
+        vacation_active=False,
+        room_temp=19.2,
+        target_room_temp=21.5,
+    )
+    check("anomalies detect all 4 conditions", sorted(an_bad["anomalies"]), ["data_stale", "low_delta_t", "room_temp_drop", "short_cycling"])
+    an_defrost = adaptive.evaluate_anomalies(
+        now_ts=2000.0,
+        last_data_ts=1980.0,
+        is_local_mode=True,
+        short_cycling=False,
+        compressor_hz=80,
+        compressor_running_min=12.0,
+        defrost_active=True,
+        delta_t=0.8,
+        heating_on=True,
+        vacation_active=True,
+        room_temp=16.0,
+        target_room_temp=21.5,
+    )
+    check("anomalies suppress low_delta_t in defrost & room_drop in vacation", an_defrost["active"], False)
+
+    # 12c. Solcast / Forecast.Solar kWh deferral + battery recharge deduction + dynamic bypass
+    en_cfg_fc = energy.EnergyConfig(
+        defer_enabled=True,
+        defer_start_hour=21,
+        defer_fallback_hour=11,
+        min_battery_soc=60,
+        battery_capacity_kwh=10.0,
+        pv_forecast_min_kwh=8.0,
+        vt_battery_bypass_soc=60,
+        eco_boiler_temp=40,
+    )
+    # Tomorrow 12 kWh, battery 20% -> needs 4 kWh to reach 60% -> net 8.0 kWh >= 8.0 -> defer!
+    d_fc_ok = energy.evaluate_energy(
+        energy.EnergyState(enabled=True, baseline_boiler_temp=50),
+        en_cfg_fc,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 23, 21, 30),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            battery_soc=20.0,
+            pv_forecast_tomorrow_kwh=12.0,
+            sunny_day_expected=False,  # kWh forecast overrides weather icon!
+        ),
+    )
+    check("Solcast kWh defers boiler with battery deduction", (d_fc_ok.mode, d_fc_ok.defer_reason, d_fc_ok.pv_forecast_net_kwh), ("solar_deferral", "pv_forecast_kwh", 8.0))
+    # Tomorrow 10 kWh, battery 20% -> needs 4 kWh -> net 6.0 kWh < 8.0 -> skip deferral!
+    d_fc_low = energy.evaluate_energy(
+        energy.EnergyState(enabled=True, baseline_boiler_temp=50),
+        en_cfg_fc,
+        energy.EnergyInputs(
+            now_ts=1000.0,
+            now_local=datetime(2026, 12, 23, 21, 30),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            battery_soc=20.0,
+            pv_forecast_tomorrow_kwh=10.0,
+            sunny_day_expected=True,
+        ),
+    )
+    check("Solcast kWh skips deferral when net < threshold", (d_fc_low.mode, d_fc_low.defer_reason, d_fc_low.effective_vt_bypass_soc), ("normal", "pv_forecast_kwh" if False else "pv_forecast_low", 60))
+
+    # 12d. Smart Anti-Legionella cycle (triggers midday NT, clears after 10 min at >=59 C)
+    en_cfg_leg = energy.EnergyConfig(
+        defer_enabled=False,
+        midday_boiler_enabled=True,
+        midday_start_hour=12,
+        midday_end_hour=15,
+        legionella_enabled=True,
+        legionella_interval_days=14,
+        legionella_temp=60,
+    )
+    leg_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50, last_legionella_ts=1000.0)
+    d_leg_on = energy.evaluate_energy(
+        leg_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=1000.0 + 15 * 86400.0,
+            now_local=datetime(2026, 12, 23, 13, 0),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=48.0,
+        ),
+    )
+    check("Anti-Legionella triggers 60 C during midday NT", (d_leg_on.mode, d_leg_on.target_boiler_temp, d_leg_on.legionella_active), ("legionella", 60, True))
+    energy.evaluate_energy(
+        leg_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=1000.0 + 15 * 86400.0 + 60.0,
+            now_local=datetime(2026, 12, 23, 13, 1),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=60,
+            boiler_temperature=59.2,
+        ),
+    )
+    d_leg_done = energy.evaluate_energy(
+        leg_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=1000.0 + 15 * 86400.0 + 700.0,
+            now_local=datetime(2026, 12, 23, 13, 12),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=60,
+            boiler_temperature=59.3,
+        ),
+    )
+    check("Anti-Legionella clears after 10 min at >=59 C", (d_leg_done.legionella_active, d_leg_done.legionella_due), (False, False))
+
+    # 12e. Automatic Summer / Winter seasonal switch (24h rolling avg)
+    en_cfg_sea = energy.EnergyConfig(
+        defer_enabled=False,
+        hdo_vt_schedule="07:00-08:00",
+        seasonal_enabled=True,
+        summer_off_temp=16.0,
+        winter_on_temp=14.0,
+    )
+    sea_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50)
+    for i in range(25):
+        energy.record_outdoor_temp_for_season(sea_s, 10000.0 + i * 1800.0, 17.5)
+    t_sea = 10000.0 + 25 * 1800.0
+    d_sum = energy.evaluate_energy(
+        sea_s,
+        en_cfg_sea,
+        energy.EnergyInputs(
+            now_ts=t_sea,
+            now_local=datetime(2026, 5, 15, 10, 0),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=True,
+            current_boiler_temp=50,
+        ),
+    )
+    check("summer standby turns heating OFF at 17.5 C 24h avg", (d_sum.mode, d_sum.summer_standby_active, d_sum.target_heating_on, d_sum.should_write_heating_on), ("summer_standby", True, False, True))
+    # Even when VT ends with paused_heating_by_energy=True, summer standby keeps heating OFF!
+    sea_s.paused_heating_by_energy = True
+    d_sum_hold = energy.evaluate_energy(
+        sea_s,
+        en_cfg_sea,
+        energy.EnergyInputs(
+            now_ts=t_sea + 60.0,
+            now_local=datetime(2026, 5, 15, 10, 1),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=False,
+            current_boiler_temp=50,
+        ),
+    )
+    check("summer standby keeps heating OFF after VT", (d_sum_hold.target_heating_on, d_sum_hold.should_write_heating_on), (False, False))
+    # Drop 24h avg to 12.5 C <= 14.0 -> switches back to winter & turns heating ON!
+    sea_s.seasonal.samples = [(t_sea + 2000.0 + i * 1800.0, 12.5) for i in range(25)]
+    d_win = energy.evaluate_energy(
+        sea_s,
+        en_cfg_sea,
+        energy.EnergyInputs(
+            now_ts=t_sea + 2000.0 + 25 * 1800.0,
+            now_local=datetime(2026, 10, 1, 10, 0),
+            vacation_active=False,
+            boiler_on=True,
+            heating_on=False,
+            current_boiler_temp=50,
+        ),
+    )
+    check("autumn switch turns heating back ON at 12.5 C 24h avg", (d_win.summer_standby_active, d_win.target_heating_on, d_win.should_write_heating_on), (False, True, True))
+
+    # 12f. Persistence round-trip for legionella & seasonal tracker
+    leg_s.seasonal.samples = [(1000.0, 17.0), (2800.0, 17.5)]
+    leg_s.seasonal.summer_standby_active = True
+    en16_rt = energy.EnergyState.from_dict(leg_s.to_dict())
+    check(
+        "EnergyState v0.16.0 round-trip preserves legionella & seasonal",
+        (en16_rt.last_legionella_ts is not None, en16_rt.seasonal.summer_standby_active, len(en16_rt.seasonal.samples)),
+        (True, True, 2),
+    )
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")

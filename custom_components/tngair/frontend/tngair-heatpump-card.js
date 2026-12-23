@@ -118,6 +118,8 @@ const I18N = {
     energy_vt_battery_bypass: "VT · baterie",
     energy_pre_high_tariff: "Předehřev NT",
     energy_midday_cop_boost: "Polední ohřev",
+    energy_legionella: "Anti-Legionella",
+    energy_summer_standby: "Letní režim",
     energy_title_solar_surplus: "☀ Solární přebytek — nahřívám ze slunce",
     energy_title_solar_deferral: "☀ Očekává se slunce — bojler čeká na FVE",
     energy_title_night_dhw_eco: "🌙 Noční útlum TUV — bojler v úsporném režimu",
@@ -125,6 +127,8 @@ const I18N = {
     energy_title_vt_battery_bypass: "🔋 Vysoký tarif (VT) — běží z nabité baterie",
     energy_title_pre_high_tariff: "⚡ Předehřev před vysokým tarifem",
     energy_title_midday_cop_boost: "☀ Polední ohřev bojleru — nejvyšší COP",
+    energy_title_legionella: "🦠 Anti-Legionella — termická dezinfekce TUV",
+    energy_title_summer_standby: "🌴 Letní režim — vytápění vypnuto",
     energy_title_paused_vacation: "✈ Optimalizace FVE / HDO pozastavena (Dovolená)",
     energy_title_normal: "☀ Optimalizace FVE / HDO aktivní",
     energy_sub_deferral: "Bojler odložen na {t} °C · pojistka nejpozději v {h}:00",
@@ -134,6 +138,22 @@ const I18N = {
     energy_sub_vt_bypass: "Baterie ≥ {soc} % · čerpadlo bez VT omezení",
     energy_sub_pre_vt: "Předehřev topení {off} °C před příchodem VT",
     energy_sub_midday: "Bojler → {t} °C v nejteplejších hodinách dne",
+    energy_sub_legionella: "Ohřev bojleru na {t} °C (dezinfekce)",
+    energy_sub_summer_standby: "24h průměr {avg} °C · topení vypnuto, TUV běží dál",
+    energy_tag_midday_hrs: "🕒 COP hodiny: {hrs}",
+    energy_tag_pv_fc: "☀ Předpověď FVE: {tot} kWh (čistý {net} kWh)",
+    anomaly_banner: "⚠ Anomálie provozu: {list}",
+    anomaly_data_stale: "výpadek dat",
+    anomaly_short_cycling: "krátké cyklování",
+    anomaly_low_delta_t: "nízké ΔT",
+    anomaly_room_temp_drop: "pokles teploty v místnosti",
+    health_starts: "Starty 24 h: {n}",
+    health_cycle: "Prům. cyklus: {m} min",
+    health_defrost: "Defrosty 24 h: {n}",
+    health_dt: "Prům. ΔT: {dt} °C",
+    health_short_cycle: "krátké cyklování",
+    calibrate_title: "Doporučená kalibrovaná křivka: {curve}",
+    calibrate_apply: "Použít křivku",
     energy_tag_night_dhw_same: "🌙 Noc TUV: {wk} ({src})",
     energy_tag_night_dhw_split: "🌙 Noc TUV: Po–Pá {wk} · So–Ne {we} ({src})",
     energy_night_src_learned: "naučeno",
@@ -272,6 +292,8 @@ const I18N = {
     energy_vt_battery_bypass: "VT · battery",
     energy_pre_high_tariff: "Pre-heat NT",
     energy_midday_cop_boost: "Midday COP",
+    energy_legionella: "Anti-Legionella",
+    energy_summer_standby: "Summer standby",
     energy_title_solar_surplus: "☀ PV surplus — boosting from solar",
     energy_title_solar_deferral: "☀ Sunny forecast — boiler waiting for PV",
     energy_title_night_dhw_eco: "🌙 Night DHW eco — boiler lowered overnight",
@@ -279,6 +301,8 @@ const I18N = {
     energy_title_vt_battery_bypass: "🔋 High tariff (VT) — running from charged battery",
     energy_title_pre_high_tariff: "⚡ Pre-heating before high tariff",
     energy_title_midday_cop_boost: "☀ Midday boiler boost — highest outdoor COP",
+    energy_title_legionella: "🦠 Anti-Legionella — thermal disinfection",
+    energy_title_summer_standby: "🌴 Summer standby — heating off",
     energy_title_paused_vacation: "✈ PV / HDO optimization paused (Vacation)",
     energy_title_normal: "☀ PV / HDO optimization active",
     energy_sub_deferral: "Boiler deferred to {t} °C · fallback at {h}:00",
@@ -288,6 +312,22 @@ const I18N = {
     energy_sub_vt_bypass: "Battery ≥ {soc}% · no VT restriction",
     energy_sub_pre_vt: "Pre-heating {off} °C ahead of high tariff",
     energy_sub_midday: "Boiler → {t} °C during warmest daytime hours",
+    energy_sub_legionella: "Heating boiler to {t} °C (disinfection)",
+    energy_sub_summer_standby: "24h avg {avg} °C · heating off, DHW active",
+    energy_tag_midday_hrs: "🕒 COP hours: {hrs}",
+    energy_tag_pv_fc: "☀ PV forecast: {tot} kWh (net {net} kWh)",
+    anomaly_banner: "⚠ Operational anomaly: {list}",
+    anomaly_data_stale: "stale data",
+    anomaly_short_cycling: "short-cycling",
+    anomaly_low_delta_t: "low ΔT",
+    anomaly_room_temp_drop: "room temp drop",
+    health_starts: "Starts 24h: {n}",
+    health_cycle: "Avg cycle: {m} min",
+    health_defrost: "Defrosts 24h: {n}",
+    health_dt: "Avg ΔT: {dt} °C",
+    health_short_cycle: "short-cycling",
+    calibrate_title: "Recommended calibrated curve: {curve}",
+    calibrate_apply: "Apply curve",
     energy_tag_night_dhw_same: "🌙 Night DHW: {wk} ({src})",
     energy_tag_night_dhw_split: "🌙 Night DHW: Mon–Fri {wk} · Sat–Sun {we} ({src})",
     energy_night_src_learned: "learned",
@@ -681,6 +721,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "compressor_frequency" || icon === "mdi:engine" || /compressor_frequency|frekvence_kompresoru/.test(slug)) assign("compressor_freq");
         else if (tk === "adaptive_water_offset" || icon === "mdi:tune-vertical" || /adaptive_water_offset|adaptivni_korekce/.test(slug)) assign("adaptive_offset");
         else if (tk === "energy_optimization_state" || icon === "mdi:solar-power" || /energy_optimization_state|stav_optimalizace_fve/.test(slug)) assign("energy_state");
+        else if (tk === "compressor_starts_24h" || icon === "mdi:counter" || /compressor_starts_24h|starty_kompresoru/.test(slug)) assign("compressor_starts");
         else if (tk === "last_data" || dc === "timestamp") assign("last_data");
       } else if (domain === "binary_sensor") {
         if (tk === "heating_on" || /_(heating_on|topeni)$/.test(slug)) assign("heating_on_bin");
@@ -690,6 +731,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         else if (tk === "three_way_valve_boiler" || icon === "mdi:valve" || /three_way_valve_boiler|3cestny_ventil/.test(slug)) assign("valve_boiler");
         else if (tk === "house_pump" || icon === "mdi:pump" || /house_pump|obehove_cerpadlo/.test(slug)) assign("house_pump");
         else if (tk === "defrost_active" || icon === "mdi:snowflake-melt" || /defrost_active|odmrazovani/.test(slug)) assign("defrost");
+        else if (tk === "pump_anomaly" || dc === "problem" || /pump_anomaly|anomalie_provozu/.test(slug)) assign("pump_anomaly");
         else if (tk === "settings_pending" || dc === "running" || /settings_pending|ceka_na_potvrzeni/.test(slug)) assign("pending");
       } else if (domain === "select") {
         if (tk === "heating_mode" || icon === "mdi:heating-coil" || /heating_mode|rezim_vytapeni/.test(slug)) assign("heating_mode");
@@ -1313,6 +1355,13 @@ class TngAirHeatPumpCard extends HTMLElement {
       return;
     }
 
+    if (action === "apply-learned-curve") {
+      if (this._isPending()) return;
+      const payload = hpHash ? { heat_pump_hash: hpHash } : {};
+      this._callService("tngair", "apply_learned_curve", payload);
+      return;
+    }
+
     if (this._isPending()) {
       this._showToast(t(lang, "pending_toast"));
       return;
@@ -1627,6 +1676,23 @@ class TngAirHeatPumpCard extends HTMLElement {
       `;
     }
 
+    const recCurve = adaptiveAttrs.recommended_curve;
+    const calibrateBarHtml =
+      recCurve && CURVE_POINTS.every((p) => Number.isFinite(Number(recCurve[p.key])))
+        ? `
+        <div class="calibrate-bar">
+          <span class="calibrate-text">${escapeHtml(
+            t(lang, "calibrate_title", {
+              curve: CURVE_POINTS.map((p) => `${recCurve[p.key]}°`).join(" / "),
+            })
+          )}</span>
+          <button class="btn btn-primary btn-sm" data-action="apply-learned-curve" ${pending ? "disabled" : ""}>${escapeHtml(
+            t(lang, "calibrate_apply")
+          )}</button>
+        </div>
+      `
+        : "";
+
     const coords = CURVE_POINTS.map((p, idx) =>
       this._svgCoordsForPoint(idx, curve[p.key])
     );
@@ -1658,6 +1724,7 @@ class TngAirHeatPumpCard extends HTMLElement {
         </div>
 
         ${adaptiveBarHtml}
+        ${calibrateBarHtml}
 
         <svg viewBox="0 0 460 210" class="curve-svg ${pending ? "is-disabled" : ""}">
           <defs>
@@ -1909,6 +1976,15 @@ class TngAirHeatPumpCard extends HTMLElement {
       subtitle = t(lang, "energy_sub_midday", {
         t: targetB,
       });
+    } else if (mode === "legionella") {
+      subtitle = t(lang, "energy_sub_legionella", { t: targetB });
+    } else if (mode === "summer_standby") {
+      subtitle = t(lang, "energy_sub_summer_standby", {
+        avg:
+          a.outdoor_avg_24h !== null && a.outdoor_avg_24h !== undefined
+            ? Number(a.outdoor_avg_24h).toFixed(1)
+            : "—",
+      });
     }
 
     const tariffPill = a.hdo_configured
@@ -1970,6 +2046,24 @@ class TngAirHeatPumpCard extends HTMLElement {
           })
         );
       }
+    }
+    if (Array.isArray(a.midday_dynamic_hours) && a.midday_dynamic_hours.length > 0) {
+      metaPills.push(
+        t(lang, "energy_tag_midday_hrs", {
+          hrs: a.midday_dynamic_hours.map((h) => `${h}:00`).join(", "),
+        })
+      );
+    }
+    if (
+      a.pv_forecast_target_kwh !== null &&
+      a.pv_forecast_target_kwh !== undefined
+    ) {
+      metaPills.push(
+        t(lang, "energy_tag_pv_fc", {
+          tot: Number(a.pv_forecast_target_kwh).toFixed(1),
+          net: Number(a.pv_forecast_net_kwh ?? a.pv_forecast_target_kwh).toFixed(1),
+        })
+      );
     }
     if (a.paused_boiler) {
       metaPills.push(t(lang, "energy_tag_boiler_paused"));
@@ -2311,6 +2405,22 @@ class TngAirHeatPumpCard extends HTMLElement {
           </div>
 
           ${
+            (() => {
+              const anSt = this._st("pump_anomaly");
+              if (!anSt || anSt.state !== "on") return "";
+              const codes = Array.isArray(anSt.attributes?.anomalies)
+                ? anSt.attributes.anomalies
+                : [];
+              const labels = codes.map((c) => {
+                const k = `anomaly_${c}`;
+                return I18N[lang]?.[k] ? t(lang, k) : c;
+              });
+              return `<div class="anomaly-banner">${escapeHtml(
+                t(lang, "anomaly_banner", { list: labels.join(", ") })
+              )}</div>`;
+            })()
+          }
+          ${
             pending
               ? `<div class="pending-banner">${escapeHtml(t(lang, "pending_banner"))}</div>`
               : localSyncing
@@ -2454,6 +2564,26 @@ class TngAirHeatPumpCard extends HTMLElement {
           </div>
 
           ${this._renderEnergyPanel(lang)}
+
+          ${
+            (() => {
+              const cs = this._st("compressor_starts");
+              if (!cs || cs.state === "unavailable" || cs.state === "unknown") return "";
+              const ca = cs.attributes || {};
+              const items = [t(lang, "health_starts", { n: ca.starts_24h ?? cs.state })];
+              if (ca.avg_cycle_minutes !== null && ca.avg_cycle_minutes !== undefined)
+                items.push(t(lang, "health_cycle", { m: ca.avg_cycle_minutes }));
+              if (ca.defrost_count_24h !== null && ca.defrost_count_24h !== undefined)
+                items.push(t(lang, "health_defrost", { n: ca.defrost_count_24h }));
+              if (ca.avg_running_delta_t !== null && ca.avg_running_delta_t !== undefined)
+                items.push(t(lang, "health_dt", { dt: ca.avg_running_delta_t }));
+              if (ca.short_cycling_detected)
+                items.push(`⚠ ${t(lang, "health_short_cycle")}`);
+              return `<div class="health-strip ${ca.short_cycling_detected ? "is-warn" : ""}">${items
+                .map((s) => `<span class="health-item">${escapeHtml(s)}</span>`)
+                .join("")}</div>`;
+            })()
+          }
 
           ${
             !isEquitherm && waterSetpoint !== null
@@ -2756,6 +2886,44 @@ class TngAirHeatPumpCard extends HTMLElement {
       }
       .adaptive-badge { font-weight: 700; color: #c084fc; white-space: nowrap; }
       .adaptive-detail { color: var(--secondary-text-color); }
+      .anomaly-banner {
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.42);
+        color: #f87171;
+        font-size: 0.82rem;
+        font-weight: 600;
+      }
+      .health-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        background: var(--secondary-background-color, rgba(148, 163, 184, 0.08));
+        color: var(--secondary-text-color);
+        font-size: 0.74rem;
+      }
+      .health-strip.is-warn {
+        background: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        color: #fbbf24;
+      }
+      .health-item { white-space: nowrap; }
+      .calibrate-bar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        font-size: 0.78rem;
+      }
+      .calibrate-text { color: #7dd3fc; font-weight: 500; }
       .chip-stepper {
         display: inline-flex;
         align-items: center;

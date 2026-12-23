@@ -98,6 +98,14 @@
         "auto": "Samoučení z historie odběrů (doporučeno)",
         "manual": "Manuální (pevně nastavené hodiny)"
       }
+    },
+    "adaptive_room_temp_aggregation": {
+      "options": {
+        "average": "Průměr vybraných čidel",
+        "min": "Nejchladnější místnost (min)",
+        "max": "Nejteplejší místnost (max)",
+        "median": "Medián (odolný proti výkyvům)"
+      }
     }
   },
   "entity": {
@@ -177,6 +185,8 @@
           "vt_battery_bypass": "Vysoký tarif (z baterie)",
           "pre_high_tariff": "Předehřev před VT",
           "midday_cop_boost": "Polední ohřev bojleru (COP)",
+          "legionella": "Anti-Legionella dezinfekce",
+          "summer_standby": "Letní režim (topení vypnuto)",
           "paused_vacation": "Pozastaveno (Dovolená)"
         }
       }
@@ -193,6 +203,9 @@
       },
       "settings_pending": {
         "name": "Čeká na potvrzení"
+      },
+      "pump_anomaly": {
+        "name": "Anomálie provozu"
       },
       "compressor_running": {
         "name": "Kompresor běží"
@@ -344,13 +357,15 @@
               "adaptive_outdoor_temp_entity": "Externí čidlo venkovní teploty (volitelné)",
               "adaptive_outdoor_humidity_entity": "Externí čidlo venkovní vlhkosti (volitelné)",
               "adaptive_weather_entity": "Entita počasí / předpovědi (volitelné)",
-              "adaptive_room_temp_entity": "Čidlo pokojové teploty (volitelné)"
+              "adaptive_room_temp_entities": "Pokojová čidla teploty (Zigbee apod., volitelné)",
+              "adaptive_room_temp_aggregation": "Způsob výpočtu pokojové teploty"
             },
             "data_description": {
               "adaptive_outdoor_temp_entity": "Nevyplněno = použije venkovní čidlo čerpadla.",
               "adaptive_outdoor_humidity_entity": "Pomáhá kompenzovat ztráty námrazou a odmrazováním při −2 až +6 °C a vysoké vlhkosti.",
               "adaptive_weather_entity": "Zohlední oblačnost, vítr, vlhkost (pokud chybí samostatné čidlo) a hodinovou předpověď na 3–6 h dopředu.",
-              "adaptive_room_temp_entity": "Nevyplněno = použije původní termostat čerpadla TnG-Air."
+              "adaptive_room_temp_entities": "Vyber jedno nebo více čidel (nevyplněno = použije termostat TnG-Air).",
+              "adaptive_room_temp_aggregation": "Určí, zda se řídit podle průměru, mediánu nebo nejchladnější vybrané místnosti."
             }
           },
           "limits": {
@@ -361,11 +376,13 @@
               "adaptive_min_water_temp": "Minimální teplota topné vody",
               "adaptive_max_water_temp": "Maximální teplota topné vody",
               "adaptive_max_offset": "Maximální posun křivky (±)",
-              "adaptive_update_interval": "Minimální interval zápisu do čerpadla"
+              "adaptive_update_interval": "Minimální interval zápisu do čerpadla",
+              "anomaly_notifications": "Upozornění v HA při anomáliích provozu"
             },
             "data_description": {
               "adaptive_max_offset": "O kolik °C smí adaptivní řízení maximálně posunout křivku nahoru nebo dolů.",
-              "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky."
+              "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky.",
+              "anomaly_notifications": "Zobrazí trvalé oznámení při výpadku dat (>10 min), krátkém cyklování, nízkém ΔT nebo velkém poklesu teploty."
             }
           }
         }
@@ -402,12 +419,20 @@
             "description": "Sníží večer cíl bojleru na úsporné minimum, pokud předpověď slibuje slunečný den (s dopolední pojistkou).",
             "data": {
               "energy_defer_enabled": "Večerní odklad ohřevu bojleru před slunečným dnem",
+              "energy_pv_forecast_today_entity": "Předpověď výroby FVE dnes (Solcast / Forecast.Solar, volitelné)",
+              "energy_pv_forecast_tomorrow_entity": "Předpověď výroby FVE zítra (Solcast / Forecast.Solar, volitelné)",
+              "energy_pv_forecast_min_kwh": "Minimální čistý zůstatek FVE pro odklad bojleru (kWh)",
+              "energy_battery_capacity_kwh": "Kapacita baterie FVE (kWh, pro výpočet dobití)",
               "energy_defer_start_hour": "Začátek večerního odkladu bojleru (hodina)",
               "energy_defer_fallback_hour": "Dopolední pojistka — nejpozdější návrat na běžnou teplotu",
               "energy_eco_boiler_temp": "Úsporné minimum bojleru (odklad / noc / VT)"
             },
             "data_description": {
-              "energy_defer_enabled": "Využívá entitu počasí z nastavení Adaptivního ekvitermu. Pokud má být další den slunečno, večer sníží cíl bojleru na úsporné minimum.",
+              "energy_defer_enabled": "Pokud je zadána předpověď kWh (Solcast / Forecast.Solar), má přednost před ikonou počasí.",
+              "energy_pv_forecast_today_entity": "Senzor zbývající / denní výroby FVE v kWh (např. Solcast Forecast Today).",
+              "energy_pv_forecast_tomorrow_entity": "Senzor zítřejší výroby FVE v kWh (např. Solcast Forecast Tomorrow).",
+              "energy_pv_forecast_min_kwh": "Odklad proběhne jen tehdy, když předpověď po odečtení dobití baterie překročí tuto hodnotu.",
+              "energy_battery_capacity_kwh": "Slouží k odečtení energie potřebné k rannímu dobití baterie na min. SoC.",
               "energy_defer_fallback_hour": "Pokud do této hodiny nezačne FVE dodávat přebytky, bojler se automaticky vrátí na běžnou teplotu."
             }
           },
@@ -462,6 +487,22 @@
             "data_description": {
               "energy_vt_boiler_off": "Během VT úplně vypne ohřev TUV a po skončení VT jej automaticky vrátí zpět (pokud teplota neklesne pod pojistku).",
               "energy_vt_heating_pause": "Během VT (typicky 1 h) vypne vytápění a po VT ho automaticky zapne. Doporučeno v kombinaci s předehřevem před VT."
+            }
+          },
+          "seasonal_legionella": {
+            "name": "Anti-Legionella a sezónní léto / zima",
+            "description": "Chytrá termická dezinfekce bojleru při přebytcích FVE / nejteplejším NT a automatické letní vypínání topení.",
+            "data": {
+              "energy_legionella_enabled": "Chytrý cyklus Anti-Legionella",
+              "energy_legionella_interval_days": "Interval dezinfekce (dny)",
+              "energy_legionella_temp": "Cílová teplota dezinfekce bojleru",
+              "energy_seasonal_enabled": "Automatický přechod léto / zima (podle 24h průměru)",
+              "energy_summer_off_temp": "Vypnout topení nad 24h průměrnou teplotou",
+              "energy_winter_on_temp": "Zapnout topení pod 24h průměrnou teplotou"
+            },
+            "data_description": {
+              "energy_legionella_enabled": "Jednou za interval vyžene bojler na cílovou teplotu při FVE přebytku nebo v nejteplejší polední NT hodině.",
+              "energy_seasonal_enabled": "Na jaře automaticky vypne vytápění domu (bojler běží dál) a na podzim jej opět zapne s hysterezí."
             }
           }
         }

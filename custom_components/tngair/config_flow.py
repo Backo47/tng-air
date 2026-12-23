@@ -39,12 +39,16 @@ from .const import (
     CONF_ADAPTIVE_MIN_WATER_TEMP,
     CONF_ADAPTIVE_OUTDOOR_HUMIDITY_ENTITY,
     CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY,
+    CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+    CONF_ADAPTIVE_ROOM_TEMP_ENTITIES,
     CONF_ADAPTIVE_ROOM_TEMP_ENTITY,
     CONF_ADAPTIVE_UPDATE_INTERVAL,
     CONF_ADAPTIVE_WEATHER_ENTITY,
+    CONF_ANOMALY_NOTIFICATIONS,
     CONF_CLOUD_IP,
     CONF_CONNECTION_MODE,
     CONF_ENABLE_HTTPS_RELAY,
+    CONF_ENERGY_BATTERY_CAPACITY_KWH,
     CONF_ENERGY_BATTERY_SOC_ENTITY,
     CONF_ENERGY_DEFER_ENABLED,
     CONF_ENERGY_DEFER_FALLBACK_HOUR,
@@ -54,6 +58,9 @@ from .const import (
     CONF_ENERGY_GRID_POWER_ENTITY,
     CONF_ENERGY_HDO_ENTITY,
     CONF_ENERGY_HDO_VT_SCHEDULE,
+    CONF_ENERGY_LEGIONELLA_ENABLED,
+    CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+    CONF_ENERGY_LEGIONELLA_TEMP,
     CONF_ENERGY_MIDDAY_BOILER_BOOST,
     CONF_ENERGY_MIDDAY_BOILER_ENABLED,
     CONF_ENERGY_MIDDAY_END_HOUR,
@@ -64,10 +71,15 @@ from .const import (
     CONF_ENERGY_NIGHT_DHW_MODE,
     CONF_ENERGY_NIGHT_DHW_START_HOUR,
     CONF_ENERGY_PRE_VT_BOOST,
+    CONF_ENERGY_PV_FORECAST_MIN_KWH,
+    CONF_ENERGY_PV_FORECAST_TODAY_ENTITY,
+    CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY,
     CONF_ENERGY_PV_POWER_ENTITY,
     CONF_ENERGY_PV_USE_PRODUCTION,
+    CONF_ENERGY_SEASONAL_ENABLED,
     CONF_ENERGY_SOLAR_BOILER_TEMP,
     CONF_ENERGY_SOLAR_HEATING_BOOST,
+    CONF_ENERGY_SUMMER_OFF_TEMP,
     CONF_ENERGY_SURPLUS_START_W,
     CONF_ENERGY_SURPLUS_STOP_W,
     CONF_ENERGY_VT_BATTERY_BYPASS_SOC,
@@ -78,6 +90,7 @@ from .const import (
     CONF_ENERGY_VT_HEATING_PAUSE,
     CONF_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
     CONF_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+    CONF_ENERGY_WINTER_ON_TEMP,
     CONF_LOCAL_HOST,
     CONF_LOCAL_PORT,
     CONF_PASSWORD,
@@ -88,15 +101,21 @@ from .const import (
     DEFAULT_ADAPTIVE_MAX_OFFSET,
     DEFAULT_ADAPTIVE_MAX_WATER_TEMP,
     DEFAULT_ADAPTIVE_MIN_WATER_TEMP,
+    DEFAULT_ADAPTIVE_ROOM_TEMP_AGGREGATION,
     DEFAULT_ADAPTIVE_UPDATE_INTERVAL,
+    DEFAULT_ANOMALY_NOTIFICATIONS,
     DEFAULT_CLOUD_IP,
     DEFAULT_ENABLE_HTTPS_RELAY,
+    DEFAULT_ENERGY_BATTERY_CAPACITY_KWH,
     DEFAULT_ENERGY_DEFER_ENABLED,
     DEFAULT_ENERGY_DEFER_FALLBACK_HOUR,
     DEFAULT_ENERGY_DEFER_START_HOUR,
     DEFAULT_ENERGY_ECO_BOILER_TEMP,
     DEFAULT_ENERGY_GRID_EXPORT_POSITIVE,
     DEFAULT_ENERGY_HDO_VT_SCHEDULE,
+    DEFAULT_ENERGY_LEGIONELLA_ENABLED,
+    DEFAULT_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+    DEFAULT_ENERGY_LEGIONELLA_TEMP,
     DEFAULT_ENERGY_MIDDAY_BOILER_BOOST,
     DEFAULT_ENERGY_MIDDAY_BOILER_ENABLED,
     DEFAULT_ENERGY_MIDDAY_END_HOUR,
@@ -107,9 +126,12 @@ from .const import (
     DEFAULT_ENERGY_NIGHT_DHW_MODE,
     DEFAULT_ENERGY_NIGHT_DHW_START_HOUR,
     DEFAULT_ENERGY_PRE_VT_BOOST,
+    DEFAULT_ENERGY_PV_FORECAST_MIN_KWH,
     DEFAULT_ENERGY_PV_USE_PRODUCTION,
+    DEFAULT_ENERGY_SEASONAL_ENABLED,
     DEFAULT_ENERGY_SOLAR_BOILER_TEMP,
     DEFAULT_ENERGY_SOLAR_HEATING_BOOST,
+    DEFAULT_ENERGY_SUMMER_OFF_TEMP,
     DEFAULT_ENERGY_SURPLUS_START_W,
     DEFAULT_ENERGY_SURPLUS_STOP_W,
     DEFAULT_ENERGY_VT_BATTERY_BYPASS_SOC,
@@ -120,6 +142,8 @@ from .const import (
     DEFAULT_ENERGY_VT_HEATING_PAUSE,
     DEFAULT_ENERGY_VT_PAUSE_MAX_ROOM_DROP,
     DEFAULT_ENERGY_VT_PAUSE_MIN_OUTDOOR_TEMP,
+    DEFAULT_ENERGY_WINTER_ON_TEMP,
+    ROOM_AGG_OPTIONS,
     DEFAULT_LOCAL_HOST,
     DEFAULT_LOCAL_PORT,
     DEFAULT_SCAN_INTERVAL,
@@ -517,6 +541,10 @@ class TngAirOptionsFlow(OptionsFlow):
             if min_w >= max_w:
                 errors["base"] = "min_ge_max"
             else:
+                raw_room_list = data.get(CONF_ADAPTIVE_ROOM_TEMP_ENTITIES) or []
+                room_entities = [
+                    str(x).strip() for x in raw_room_list if x and str(x).strip()
+                ]
                 new_options = {
                     **self.config_entry.options,
                     CONF_ADAPTIVE_OUTDOOR_TEMP_ENTITY: data.get(
@@ -531,10 +559,16 @@ class TngAirOptionsFlow(OptionsFlow):
                         CONF_ADAPTIVE_WEATHER_ENTITY
                     )
                     or None,
-                    CONF_ADAPTIVE_ROOM_TEMP_ENTITY: data.get(
-                        CONF_ADAPTIVE_ROOM_TEMP_ENTITY
-                    )
-                    or None,
+                    CONF_ADAPTIVE_ROOM_TEMP_ENTITIES: room_entities,
+                    CONF_ADAPTIVE_ROOM_TEMP_ENTITY: (
+                        room_entities[0] if len(room_entities) == 1 else None
+                    ),
+                    CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION: str(
+                        data.get(
+                            CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                            DEFAULT_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                        )
+                    ),
                     CONF_ADAPTIVE_AGGRESSIVENESS: str(
                         data[CONF_ADAPTIVE_AGGRESSIVENESS]
                     ),
@@ -546,6 +580,12 @@ class TngAirOptionsFlow(OptionsFlow):
                     CONF_ADAPTIVE_UPDATE_INTERVAL: int(
                         data[CONF_ADAPTIVE_UPDATE_INTERVAL]
                     ),
+                    CONF_ANOMALY_NOTIFICATIONS: bool(
+                        data.get(
+                            CONF_ANOMALY_NOTIFICATIONS,
+                            DEFAULT_ANOMALY_NOTIFICATIONS,
+                        )
+                    ),
                 }
                 return self.async_create_entry(data=new_options)
 
@@ -554,6 +594,15 @@ class TngAirOptionsFlow(OptionsFlow):
             if cur:
                 return vol.Optional(key, description={"suggested_value": cur})
             return vol.Optional(key)
+
+        cur_rooms_raw = self._cur(CONF_ADAPTIVE_ROOM_TEMP_ENTITIES, None)
+        cur_single_room = self._cur(CONF_ADAPTIVE_ROOM_TEMP_ENTITY, None)
+        if isinstance(cur_rooms_raw, list) and cur_rooms_raw:
+            cur_rooms_default: list[str] = [str(x) for x in cur_rooms_raw if x]
+        elif cur_single_room:
+            cur_rooms_default = [str(cur_single_room)]
+        else:
+            cur_rooms_default = []
 
         schema = vol.Schema(
             {
@@ -579,11 +628,31 @@ class TngAirOptionsFlow(OptionsFlow):
                             ): EntitySelector(
                                 EntitySelectorConfig(domain="weather")
                             ),
-                            _opt_entity(
-                                CONF_ADAPTIVE_ROOM_TEMP_ENTITY
+                            vol.Optional(
+                                CONF_ADAPTIVE_ROOM_TEMP_ENTITIES,
+                                description={"suggested_value": cur_rooms_default}
+                                if cur_rooms_default
+                                else None,
                             ): EntitySelector(
                                 EntitySelectorConfig(
-                                    domain="sensor", device_class="temperature"
+                                    domain="sensor",
+                                    device_class="temperature",
+                                    multiple=True,
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                                default=str(
+                                    self._cur(
+                                        CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                                        DEFAULT_ADAPTIVE_ROOM_TEMP_AGGREGATION,
+                                    )
+                                ),
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=list(ROOM_AGG_OPTIONS),
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                    translation_key=CONF_ADAPTIVE_ROOM_TEMP_AGGREGATION,
                                 )
                             ),
                         }
@@ -676,6 +745,15 @@ class TngAirOptionsFlow(OptionsFlow):
                                     mode=NumberSelectorMode.SLIDER,
                                 )
                             ),
+                            vol.Required(
+                                CONF_ANOMALY_NOTIFICATIONS,
+                                default=bool(
+                                    self._cur(
+                                        CONF_ANOMALY_NOTIFICATIONS,
+                                        DEFAULT_ANOMALY_NOTIFICATIONS,
+                                    )
+                                ),
+                            ): bool,
                         }
                     ),
                     {"collapsed": True},
@@ -716,6 +794,12 @@ class TngAirOptionsFlow(OptionsFlow):
                 errors["base"] = "min_ge_max"
             elif midday_enabled and midday_start >= midday_end:
                 errors["base"] = "min_ge_max"
+            elif bool(
+                data.get(CONF_ENERGY_SEASONAL_ENABLED, DEFAULT_ENERGY_SEASONAL_ENABLED)
+            ) and float(data[CONF_ENERGY_WINTER_ON_TEMP]) >= float(
+                data[CONF_ENERGY_SUMMER_OFF_TEMP]
+            ):
+                errors["base"] = "min_ge_max"
             else:
                 new_options = {
                     **self.config_entry.options,
@@ -723,6 +807,44 @@ class TngAirOptionsFlow(OptionsFlow):
                         CONF_ENERGY_PV_POWER_ENTITY
                     )
                     or None,
+                    CONF_ENERGY_PV_FORECAST_TODAY_ENTITY: data.get(
+                        CONF_ENERGY_PV_FORECAST_TODAY_ENTITY
+                    )
+                    or None,
+                    CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY: data.get(
+                        CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY
+                    )
+                    or None,
+                    CONF_ENERGY_PV_FORECAST_MIN_KWH: float(
+                        data[CONF_ENERGY_PV_FORECAST_MIN_KWH]
+                    ),
+                    CONF_ENERGY_BATTERY_CAPACITY_KWH: float(
+                        data[CONF_ENERGY_BATTERY_CAPACITY_KWH]
+                    ),
+                    CONF_ENERGY_LEGIONELLA_ENABLED: bool(
+                        data.get(
+                            CONF_ENERGY_LEGIONELLA_ENABLED,
+                            DEFAULT_ENERGY_LEGIONELLA_ENABLED,
+                        )
+                    ),
+                    CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS: int(
+                        data[CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS]
+                    ),
+                    CONF_ENERGY_LEGIONELLA_TEMP: int(
+                        data[CONF_ENERGY_LEGIONELLA_TEMP]
+                    ),
+                    CONF_ENERGY_SEASONAL_ENABLED: bool(
+                        data.get(
+                            CONF_ENERGY_SEASONAL_ENABLED,
+                            DEFAULT_ENERGY_SEASONAL_ENABLED,
+                        )
+                    ),
+                    CONF_ENERGY_SUMMER_OFF_TEMP: float(
+                        data[CONF_ENERGY_SUMMER_OFF_TEMP]
+                    ),
+                    CONF_ENERGY_WINTER_ON_TEMP: float(
+                        data[CONF_ENERGY_WINTER_ON_TEMP]
+                    ),
                     CONF_ENERGY_PV_USE_PRODUCTION: bool(
                         data.get(
                             CONF_ENERGY_PV_USE_PRODUCTION,
@@ -985,6 +1107,54 @@ class TngAirOptionsFlow(OptionsFlow):
                                     )
                                 ),
                             ): bool,
+                            _opt_entity(
+                                CONF_ENERGY_PV_FORECAST_TODAY_ENTITY
+                            ): EntitySelector(
+                                EntitySelectorConfig(
+                                    domain="sensor", device_class="energy"
+                                )
+                            ),
+                            _opt_entity(
+                                CONF_ENERGY_PV_FORECAST_TOMORROW_ENTITY
+                            ): EntitySelector(
+                                EntitySelectorConfig(
+                                    domain="sensor", device_class="energy"
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ENERGY_PV_FORECAST_MIN_KWH,
+                                default=float(
+                                    self._cur(
+                                        CONF_ENERGY_PV_FORECAST_MIN_KWH,
+                                        DEFAULT_ENERGY_PV_FORECAST_MIN_KWH,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=1,
+                                    max=50,
+                                    step=0.5,
+                                    unit_of_measurement="kWh",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ENERGY_BATTERY_CAPACITY_KWH,
+                                default=float(
+                                    self._cur(
+                                        CONF_ENERGY_BATTERY_CAPACITY_KWH,
+                                        DEFAULT_ENERGY_BATTERY_CAPACITY_KWH,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=0,
+                                    max=50,
+                                    step=0.5,
+                                    unit_of_measurement="kWh",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
                             vol.Required(
                                 CONF_ENERGY_DEFER_START_HOUR,
                                 default=int(
@@ -1311,6 +1481,99 @@ class TngAirOptionsFlow(OptionsFlow):
                                     min=0.2,
                                     max=2.0,
                                     step=0.1,
+                                    unit_of_measurement="°C",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
+                        }
+                    ),
+                    {"collapsed": True},
+                ),
+                vol.Required("seasonal_legionella"): section(
+                    vol.Schema(
+                        {
+                            vol.Required(
+                                CONF_ENERGY_LEGIONELLA_ENABLED,
+                                default=bool(
+                                    self._cur(
+                                        CONF_ENERGY_LEGIONELLA_ENABLED,
+                                        DEFAULT_ENERGY_LEGIONELLA_ENABLED,
+                                    )
+                                ),
+                            ): bool,
+                            vol.Required(
+                                CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+                                default=int(
+                                    self._cur(
+                                        CONF_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+                                        DEFAULT_ENERGY_LEGIONELLA_INTERVAL_DAYS,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=7,
+                                    max=60,
+                                    step=1,
+                                    unit_of_measurement="d",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ENERGY_LEGIONELLA_TEMP,
+                                default=int(
+                                    self._cur(
+                                        CONF_ENERGY_LEGIONELLA_TEMP,
+                                        DEFAULT_ENERGY_LEGIONELLA_TEMP,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=58,
+                                    max=60,
+                                    step=1,
+                                    unit_of_measurement="°C",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ENERGY_SEASONAL_ENABLED,
+                                default=bool(
+                                    self._cur(
+                                        CONF_ENERGY_SEASONAL_ENABLED,
+                                        DEFAULT_ENERGY_SEASONAL_ENABLED,
+                                    )
+                                ),
+                            ): bool,
+                            vol.Required(
+                                CONF_ENERGY_SUMMER_OFF_TEMP,
+                                default=float(
+                                    self._cur(
+                                        CONF_ENERGY_SUMMER_OFF_TEMP,
+                                        DEFAULT_ENERGY_SUMMER_OFF_TEMP,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=10,
+                                    max=24,
+                                    step=0.5,
+                                    unit_of_measurement="°C",
+                                    mode=NumberSelectorMode.BOX,
+                                )
+                            ),
+                            vol.Required(
+                                CONF_ENERGY_WINTER_ON_TEMP,
+                                default=float(
+                                    self._cur(
+                                        CONF_ENERGY_WINTER_ON_TEMP,
+                                        DEFAULT_ENERGY_WINTER_ON_TEMP,
+                                    )
+                                ),
+                            ): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=8,
+                                    max=22,
+                                    step=0.5,
                                     unit_of_measurement="°C",
                                     mode=NumberSelectorMode.BOX,
                                 )

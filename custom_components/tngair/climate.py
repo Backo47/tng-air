@@ -34,6 +34,7 @@ from .entity import TngAirEntity
 TEMP_STEP = 0.5
 TEMP_MIN = 5.0
 TEMP_MAX = 35.0
+_HAS_NATIVE_CLIMATE_PROPS = hasattr(ClimateEntity, "native_current_temperature")
 
 
 async def async_setup_entry(
@@ -67,7 +68,10 @@ async def async_setup_entry(
 class TngAirClimate(TngAirEntity, ClimateEntity):
     """The house thermostat exposed as a climate entity."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if _HAS_NATIVE_CLIMATE_PROPS:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = TEMP_STEP
     _attr_min_temp = TEMP_MIN
     _attr_max_temp = TEMP_MAX
@@ -127,8 +131,7 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
             return None
         return HVACAction.HEATING if snap.heating_on else HVACAction.IDLE
 
-    @property
-    def current_temperature(self) -> float | None:
+    def _get_current_temperature(self) -> float | None:
         """Measured room temperature."""
         thermostat = self._thermostat
         if thermostat and thermostat.current_temperature is not None:
@@ -136,13 +139,36 @@ class TngAirClimate(TngAirEntity, ClimateEntity):
         snap = self.snapshot
         return snap.room_temperature if snap else None
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _get_target_temperature(self) -> float | None:
         """Active setpoint (day or night depending on schedule and current time)."""
         thermostat = self._thermostat
         if thermostat is None:
             return None
         return thermostat.active_target_temperature(dt_util.now())
+
+    if _HAS_NATIVE_CLIMATE_PROPS:
+
+        @property
+        def native_current_temperature(self) -> float | None:
+            """Measured room temperature (HA 2027.11+ native property)."""
+            return self._get_current_temperature()
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            """Active setpoint (HA 2027.11+ native property)."""
+            return self._get_target_temperature()
+
+    else:
+
+        @property
+        def current_temperature(self) -> float | None:
+            """Measured room temperature."""
+            return self._get_current_temperature()
+
+        @property
+        def target_temperature(self) -> float | None:
+            """Active setpoint (day or night depending on schedule and current time)."""
+            return self._get_target_temperature()
 
     @property
     def preset_mode(self) -> str:
