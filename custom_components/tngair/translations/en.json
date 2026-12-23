@@ -67,7 +67,7 @@
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
       "invalid_ip": "Enter a valid literal IP address (not a hostname).",
-      "min_ge_max": "Minimum water temperature must be lower than maximum.",
+      "min_ge_max": "Minimum value must be lower than maximum.",
       "invalid_time_windows": "Invalid time window format (use e.g. 07:00-08:00,12:00-13:00)."
     },
     "abort": {
@@ -333,79 +333,131 @@
       "adaptive": {
         "title": "Adaptive equitherm control",
         "description": "Automatically shifts your saved equitherm curve using room temperature feedback (PI), outdoor humidity in the frost zone, weather/forecast, and self-learned house heat-loss buckets. Enable it via the Adaptive equitherm control switch.",
-        "data": {
-          "adaptive_outdoor_temp_entity": "External outdoor temperature sensor (optional)",
-          "adaptive_outdoor_humidity_entity": "External outdoor humidity sensor (optional)",
-          "adaptive_weather_entity": "Weather / forecast entity (optional)",
-          "adaptive_room_temp_entity": "Room temperature sensor (optional)",
-          "adaptive_aggressiveness": "Controller responsiveness",
-          "adaptive_min_water_temp": "Minimum heating water temperature",
-          "adaptive_max_water_temp": "Maximum heating water temperature",
-          "adaptive_max_offset": "Maximum curve shift (±)",
-          "adaptive_update_interval": "Minimum write interval to heat pump"
-        },
-        "data_description": {
-          "adaptive_outdoor_temp_entity": "Leave empty to use the heat pump's own outdoor sensor.",
-          "adaptive_outdoor_humidity_entity": "Compensates frost/defrost capacity loss around -2 to +6 °C with high humidity.",
-          "adaptive_weather_entity": "Accounts for clouds, wind, humidity fallback, and 3-6h hourly temperature forecast.",
-          "adaptive_room_temp_entity": "Leave empty to use the TnG-Air room thermostat.",
-          "adaptive_max_offset": "Maximum °C shift allowed above or below your baseline equitherm curve.",
-          "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes."
+        "sections": {
+          "sensors": {
+            "name": "Sensors & weather forecast",
+            "description": "Optional external sensors for more accurate control (otherwise heat pump readings are used).",
+            "data": {
+              "adaptive_outdoor_temp_entity": "External outdoor temperature sensor (optional)",
+              "adaptive_outdoor_humidity_entity": "External outdoor humidity sensor (optional)",
+              "adaptive_weather_entity": "Weather / forecast entity (optional)",
+              "adaptive_room_temp_entity": "Room temperature sensor (optional)"
+            },
+            "data_description": {
+              "adaptive_outdoor_temp_entity": "Leave empty to use the heat pump's own outdoor sensor.",
+              "adaptive_outdoor_humidity_entity": "Compensates frost/defrost capacity loss around -2 to +6 °C with high humidity.",
+              "adaptive_weather_entity": "Accounts for clouds, wind, humidity fallback, and 3-6h hourly temperature forecast.",
+              "adaptive_room_temp_entity": "Leave empty to use the TnG-Air room thermostat."
+            }
+          },
+          "limits": {
+            "name": "Limits & controller dynamics",
+            "description": "Water temperature safety bounds, maximum curve offset, and minimum write interval.",
+            "data": {
+              "adaptive_aggressiveness": "Controller responsiveness",
+              "adaptive_min_water_temp": "Minimum heating water temperature",
+              "adaptive_max_water_temp": "Maximum heating water temperature",
+              "adaptive_max_offset": "Maximum curve shift (±)",
+              "adaptive_update_interval": "Minimum write interval to heat pump"
+            },
+            "data_description": {
+              "adaptive_max_offset": "Maximum °C shift allowed above or below your baseline equitherm curve.",
+              "adaptive_update_interval": "Protects heat pump flash memory and compressor stability from frequent writes."
+            }
+          }
         }
       },
       "energy": {
         "title": "PV & HDO optimization",
         "description": "Uses PV solar surplus to boost DHW boiler and heating water, defers evening boiler heating before sunny days (with a morning fallback deadline), and optimizes around low/high tariff (HDO) windows. Enable via the PV & HDO optimization switch.",
-        "data": {
-          "energy_grid_power_entity": "Grid power / export sensor (optional)",
-          "energy_grid_export_positive": "Grid export is positive (+W = exporting to grid)",
-          "energy_pv_power_entity": "PV production power sensor (optional)",
-          "energy_pv_use_production": "Start solar boost from PV production (before full battery)",
-          "energy_battery_soc_entity": "PV battery SoC sensor (optional)",
-          "energy_surplus_start_w": "Surplus power threshold to start solar boost",
-          "energy_surplus_stop_w": "Import/deficit threshold to stop solar boost",
-          "energy_min_battery_soc": "Minimum battery SoC for solar boost",
-          "energy_solar_boiler_temp": "Boiler target temperature during PV surplus",
-          "energy_solar_heating_boost": "Heating water boost during PV surplus (+°C)",
-          "energy_defer_enabled": "Defer evening boiler heating before a sunny day",
-          "energy_defer_start_hour": "Evening boiler deferral start hour",
-          "energy_defer_fallback_hour": "Morning fallback hour — latest restore to normal temp",
-          "energy_eco_boiler_temp": "Eco minimum boiler temperature (deferral / night / VT)",
-          "energy_night_dhw_mode": "Night DHW boiler setback",
-          "energy_night_dhw_start_hour": "Night DHW setback start hour (manual mode)",
-          "energy_night_dhw_end_hour": "Night DHW setback end hour (manual mode)",
-          "energy_midday_boiler_enabled": "Prefer midday boiler top-up (highest COP)",
-          "energy_midday_start_hour": "Midday boiler top-up — start hour",
-          "energy_midday_end_hour": "Midday boiler top-up — end hour",
-          "energy_midday_boiler_boost": "Midday boiler target boost (+°C)",
-          "energy_hdo_entity": "HDO binary sensor in HA (ON = low tariff NT, optional)",
-          "energy_hdo_vt_schedule": "High-tariff (VT) windows — e.g. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
-          "energy_vt_heating_offset": "Heating water setback during high tariff (−°C)",
-          "energy_pre_vt_boost": "Pre-heat boost 1h before high tariff (+°C)",
-          "energy_vt_defer_boiler": "Lower boiler target to eco minimum during high tariff",
-          "energy_vt_boiler_off": "Turn off boiler heating during high tariff (VT)",
-          "energy_vt_boiler_min_temp": "VT boiler safety floor — minimum tank temperature",
-          "energy_vt_heating_pause": "Pause house heating during high tariff (VT)",
-          "energy_vt_pause_min_outdoor_temp": "VT heating pause guard — minimum outdoor temperature",
-          "energy_vt_pause_max_room_drop": "VT heating pause guard — max room temperature drop",
-          "energy_vt_battery_bypass_soc": "Battery VT bypass — skip VT limits above this SoC (0 = off)"
-        },
-        "data_description": {
-          "energy_grid_power_entity": "Recommended (measures true export). Default sign convention is negative = exporting to grid (GoodWe/SEMS, Solax, Fronius).",
-          "energy_pv_power_entity": "Fallback input when no grid meter sensor is available, or trigger source while charging the battery.",
-          "energy_pv_use_production": "Hybrid inverters (GoodWe, etc.) hold grid export near 0 W while charging the battery. Triggers solar boost from PV power once battery SoC >= minimum.",
-          "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level.",
-          "energy_defer_enabled": "Uses the weather entity from Adaptive equitherm settings. Lowers boiler target to eco minimum when tomorrow is forecasted sunny.",
-          "energy_defer_fallback_hour": "Automatically restores normal boiler temperature if PV surplus has not started by this hour.",
-          "energy_night_dhw_mode": "Lowers boiler target to eco minimum overnight and reheats in the morning. Self-learning analyzes 14 days of boiler history (weekday/weekend); Manual uses the exact hours below.",
-          "energy_night_dhw_start_hour": "Used only in Manual mode (evening hour to lower boiler to eco minimum).",
-          "energy_night_dhw_end_hour": "Used only in Manual mode (morning hour to restore normal boiler temperature).",
-          "energy_midday_boiler_enabled": "Temporarily raises the boiler target during warmest midday NT hours so DHW heats at peak outdoor COP instead of frosty night.",
-          "energy_hdo_entity": "When set, takes priority over the manual VT schedule below.",
-          "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO.",
-          "energy_vt_boiler_off": "Turns DHW heating completely OFF during high tariff and automatically restores it afterward (unless tank temp drops below safety floor).",
-          "energy_vt_heating_pause": "Turns house heating OFF during short VT windows (e.g. 1 h) and restores it afterward. Works best together with Pre-heat boost.",
-          "energy_vt_battery_bypass_soc": "When home battery SoC is at or above this threshold, high-tariff restrictions are bypassed (battery supplies the heat pump)."
+        "sections": {
+          "pv_sensors": {
+            "name": "PV, battery & solar surplus",
+            "description": "Grid/PV/battery sensor selection and rules for heating from solar surplus.",
+            "data": {
+              "energy_grid_power_entity": "Grid power / export sensor (optional)",
+              "energy_grid_export_positive": "Grid export is positive (+W = exporting to grid)",
+              "energy_pv_power_entity": "PV production power sensor (optional)",
+              "energy_pv_use_production": "Start solar boost from PV production (before full battery)",
+              "energy_battery_soc_entity": "PV battery SoC sensor (optional)",
+              "energy_surplus_start_w": "Surplus power threshold to start solar boost",
+              "energy_surplus_stop_w": "Import/deficit threshold to stop solar boost",
+              "energy_min_battery_soc": "Minimum battery SoC for solar boost",
+              "energy_solar_boiler_temp": "Boiler target temperature during PV surplus",
+              "energy_solar_heating_boost": "Heating water boost during PV surplus (+°C)"
+            },
+            "data_description": {
+              "energy_grid_power_entity": "Recommended (measures true export). Default sign convention is negative = exporting to grid (GoodWe/SEMS, Solax, Fronius).",
+              "energy_pv_power_entity": "Fallback input when no grid meter sensor is available, or trigger source while charging the battery.",
+              "energy_pv_use_production": "Hybrid inverters (GoodWe, etc.) hold grid export near 0 W while charging the battery. Triggers solar boost from PV power once battery SoC >= minimum.",
+              "energy_battery_soc_entity": "Solar boost only starts once the home battery exceeds this level."
+            }
+          },
+          "dhw_solar_defer": {
+            "name": "Boiler deferral before sunny day",
+            "description": "Lowers boiler target to eco minimum in the evening before a forecasted sunny day (with morning fallback).",
+            "data": {
+              "energy_defer_enabled": "Defer evening boiler heating before a sunny day",
+              "energy_defer_start_hour": "Evening boiler deferral start hour",
+              "energy_defer_fallback_hour": "Morning fallback hour — latest restore to normal temp",
+              "energy_eco_boiler_temp": "Eco minimum boiler temperature (deferral / night / VT)"
+            },
+            "data_description": {
+              "energy_defer_enabled": "Uses the weather entity from Adaptive equitherm settings. Lowers boiler target to eco minimum when tomorrow is forecasted sunny.",
+              "energy_defer_fallback_hour": "Automatically restores normal boiler temperature if PV surplus has not started by this hour."
+            }
+          },
+          "dhw_night_midday": {
+            "name": "Night DHW setback & midday top-up",
+            "description": "Overnight DHW setback (self-learning or manual) and midday peak-COP boiler top-up.",
+            "data": {
+              "energy_night_dhw_mode": "Night DHW boiler setback",
+              "energy_night_dhw_start_hour": "Night DHW setback start hour (manual mode)",
+              "energy_night_dhw_end_hour": "Night DHW setback end hour (manual mode)",
+              "energy_midday_boiler_enabled": "Prefer midday boiler top-up (highest COP)",
+              "energy_midday_start_hour": "Midday boiler top-up — start hour",
+              "energy_midday_end_hour": "Midday boiler top-up — end hour",
+              "energy_midday_boiler_boost": "Midday boiler target boost (+°C)"
+            },
+            "data_description": {
+              "energy_night_dhw_mode": "Lowers boiler target to eco minimum overnight and reheats in the morning. Self-learning analyzes 14 days of boiler history (weekday/weekend); Manual uses the exact hours below.",
+              "energy_night_dhw_start_hour": "Used only in Manual mode (evening hour to lower boiler to eco minimum).",
+              "energy_night_dhw_end_hour": "Used only in Manual mode (morning hour to restore normal boiler temperature).",
+              "energy_midday_boiler_enabled": "Temporarily raises the boiler target during warmest midday NT hours so DHW heats at peak outdoor COP instead of frosty night."
+            }
+          },
+          "hdo_schedule": {
+            "name": "HDO — tariffs, setback & pre-heat",
+            "description": "Low/high tariff detection, heating setback/pre-heat, and battery VT bypass.",
+            "data": {
+              "energy_hdo_entity": "HDO binary sensor in HA (ON = low tariff NT, optional)",
+              "energy_hdo_vt_schedule": "High-tariff (VT) windows — e.g. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
+              "energy_vt_heating_offset": "Heating water setback during high tariff (−°C)",
+              "energy_pre_vt_boost": "Pre-heat boost 1h before high tariff (+°C)",
+              "energy_vt_defer_boiler": "Lower boiler target to eco minimum during high tariff",
+              "energy_vt_battery_bypass_soc": "Battery VT bypass — skip VT limits above this SoC (0 = off)"
+            },
+            "data_description": {
+              "energy_hdo_entity": "When set, takes priority over the manual VT schedule below.",
+              "energy_hdo_vt_schedule": "Comma-separated high-tariff time ranges (e.g. 7-8,12-13,17-18,20-21). Leave empty to disable HDO.",
+              "energy_vt_battery_bypass_soc": "When home battery SoC is at or above this threshold, high-tariff restrictions are bypassed (battery supplies the heat pump)."
+            }
+          },
+          "hdo_vt_pause": {
+            "name": "HDO — boiler & heating pause in VT",
+            "description": "Turn off DHW or pause house heating during high-tariff windows with safety guards.",
+            "data": {
+              "energy_vt_boiler_off": "Turn off boiler heating during high tariff (VT)",
+              "energy_vt_boiler_min_temp": "VT boiler safety floor — minimum tank temperature",
+              "energy_vt_heating_pause": "Pause house heating during high tariff (VT)",
+              "energy_vt_pause_min_outdoor_temp": "VT heating pause guard — minimum outdoor temperature",
+              "energy_vt_pause_max_room_drop": "VT heating pause guard — max room temperature drop"
+            },
+            "data_description": {
+              "energy_vt_boiler_off": "Turns DHW heating completely OFF during high tariff and automatically restores it afterward (unless tank temp drops below safety floor).",
+              "energy_vt_heating_pause": "Turns house heating OFF during short VT windows (e.g. 1 h) and restores it afterward. Works best together with Pre-heat boost."
+            }
+          }
         }
       },
       "cloud": {
@@ -452,7 +504,7 @@
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not connect to tngsmart.cz.",
       "invalid_ip": "Enter a valid literal IP address (not a hostname).",
-      "min_ge_max": "Minimum water temperature must be lower than maximum.",
+      "min_ge_max": "Minimum value must be lower than maximum.",
       "invalid_time_windows": "Invalid time window format (use e.g. 07:00-08:00,12:00-13:00)."
     }
   },

@@ -67,7 +67,7 @@
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
       "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
-      "min_ge_max": "Minimální teplota vody musí být nižší než maximální.",
+      "min_ge_max": "Minimální hodnota musí být nižší než maximální.",
       "invalid_time_windows": "Neplatný formát časových oken (použijte např. 07:00-08:00,12:00-13:00)."
     },
     "abort": {
@@ -333,79 +333,131 @@
       "adaptive": {
         "title": "Adaptivní ekvitermní řízení",
         "description": "Automaticky posouvá vaši uloženou ekvitermní křivku podle reálného dotápění místnosti (PI), venkovní vlhkosti v zóně námrazy, počasí/předpovědi a naučených tepelných ztrát domu. Aktivuje se přepínačem Adaptivní ekvitermní řízení.",
-        "data": {
-          "adaptive_outdoor_temp_entity": "Externí čidlo venkovní teploty (volitelné)",
-          "adaptive_outdoor_humidity_entity": "Externí čidlo venkovní vlhkosti (volitelné)",
-          "adaptive_weather_entity": "Entita počasí / předpovědi (volitelné)",
-          "adaptive_room_temp_entity": "Čidlo pokojové teploty (volitelné)",
-          "adaptive_aggressiveness": "Rychlost reakce regulace",
-          "adaptive_min_water_temp": "Minimální teplota topné vody",
-          "adaptive_max_water_temp": "Maximální teplota topné vody",
-          "adaptive_max_offset": "Maximální posun křivky (±)",
-          "adaptive_update_interval": "Minimální interval zápisu do čerpadla"
-        },
-        "data_description": {
-          "adaptive_outdoor_temp_entity": "Nevyplněno = použije venkovní čidlo čerpadla.",
-          "adaptive_outdoor_humidity_entity": "Pomáhá kompenzovat ztráty námrazou a odmrazováním při −2 až +6 °C a vysoké vlhkosti.",
-          "adaptive_weather_entity": "Zohlední oblačnost, vítr, vlhkost (pokud chybí samostatné čidlo) a hodinovou předpověď na 3–6 h dopředu.",
-          "adaptive_room_temp_entity": "Nevyplněno = použije původní termostat čerpadla TnG-Air.",
-          "adaptive_max_offset": "O kolik °C smí adaptivní řízení maximálně posunout křivku nahoru nebo dolů.",
-          "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky."
+        "sections": {
+          "sensors": {
+            "name": "Čidla a předpověď počasí",
+            "description": "Volitelné externí senzory pro přesnější regulaci (jinak se použijí údaje přímo z čerpadla).",
+            "data": {
+              "adaptive_outdoor_temp_entity": "Externí čidlo venkovní teploty (volitelné)",
+              "adaptive_outdoor_humidity_entity": "Externí čidlo venkovní vlhkosti (volitelné)",
+              "adaptive_weather_entity": "Entita počasí / předpovědi (volitelné)",
+              "adaptive_room_temp_entity": "Čidlo pokojové teploty (volitelné)"
+            },
+            "data_description": {
+              "adaptive_outdoor_temp_entity": "Nevyplněno = použije venkovní čidlo čerpadla.",
+              "adaptive_outdoor_humidity_entity": "Pomáhá kompenzovat ztráty námrazou a odmrazováním při −2 až +6 °C a vysoké vlhkosti.",
+              "adaptive_weather_entity": "Zohlední oblačnost, vítr, vlhkost (pokud chybí samostatné čidlo) a hodinovou předpověď na 3–6 h dopředu.",
+              "adaptive_room_temp_entity": "Nevyplněno = použije původní termostat čerpadla TnG-Air."
+            }
+          },
+          "limits": {
+            "name": "Limity a dynamika regulace",
+            "description": "Bezpečnostní rozsahy topné vody, maximální korekce křivky a interval zápisu do čerpadla.",
+            "data": {
+              "adaptive_aggressiveness": "Rychlost reakce regulace",
+              "adaptive_min_water_temp": "Minimální teplota topné vody",
+              "adaptive_max_water_temp": "Maximální teplota topné vody",
+              "adaptive_max_offset": "Maximální posun křivky (±)",
+              "adaptive_update_interval": "Minimální interval zápisu do čerpadla"
+            },
+            "data_description": {
+              "adaptive_max_offset": "O kolik °C smí adaptivní řízení maximálně posunout křivku nahoru nebo dolů.",
+              "adaptive_update_interval": "Chrání paměť čerpadla a stabilitu kompresoru před příliš častým přepisováním křivky."
+            }
+          }
         }
       },
       "energy": {
         "title": "Optimalizace FVE a HDO",
         "description": "Využívá přebytky z FVE k nahřívání bojleru a akumulace, umí večer odložit ohřev bojleru před slunečným dnem (s dopolední pojistkou) a respektuje nízký/vysoký tarif (HDO). Aktivuje se přepínačem Optimalizace FVE a HDO.",
-        "data": {
-          "energy_grid_power_entity": "Senzor výkonu sítě / přetoku (volitelné)",
-          "energy_grid_export_positive": "Přetok do sítě je kladná hodnota (+W = dodávka do sítě)",
-          "energy_pv_power_entity": "Senzor výroby FVE (volitelné)",
-          "energy_pv_use_production": "Spustit solární ohřev už při výrobě FVE (před dobitím baterie)",
-          "energy_battery_soc_entity": "Stav nabití baterie FVE SoC (volitelné)",
-          "energy_surplus_start_w": "Prahový přebytek pro start solárního ohřevu",
-          "energy_surplus_stop_w": "Hystereze pro ukončení solárního ohřevu",
-          "energy_min_battery_soc": "Minimální nabití baterie pro solární ohřev",
-          "energy_solar_boiler_temp": "Cílová teplota bojleru při přebytcích FVE",
-          "energy_solar_heating_boost": "Navýšení topné vody při přebytcích FVE (+°C)",
-          "energy_defer_enabled": "Večerní odklad ohřevu bojleru před slunečným dnem",
-          "energy_defer_start_hour": "Začátek večerního odkladu bojleru (hodina)",
-          "energy_defer_fallback_hour": "Dopolední pojistka — nejpozdější návrat na běžnou teplotu",
-          "energy_eco_boiler_temp": "Úsporné minimum bojleru (odklad / noc / VT)",
-          "energy_night_dhw_mode": "Noční útlum bojleru TUV",
-          "energy_night_dhw_start_hour": "Začátek nočního útlumu TUV (manuální režim)",
-          "energy_night_dhw_end_hour": "Konec nočního útlumu TUV (manuální režim)",
-          "energy_midday_boiler_enabled": "Preferovat polední dohřev bojleru (nejvyšší COP)",
-          "energy_midday_start_hour": "Polední dohřev bojleru — začátek (hodina)",
-          "energy_midday_end_hour": "Polední dohřev bojleru — konec (hodina)",
-          "energy_midday_boiler_boost": "Polední navýšení cíle bojleru (+°C)",
-          "energy_hdo_entity": "Binary senzor HDO v HA (ZAP = nízký tarif NT, volitelné)",
-          "energy_hdo_vt_schedule": "Hodiny vysokého tarifu (VT) — např. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
-          "energy_vt_heating_offset": "Útlum topné vody ve vysokém tarifu (−°C)",
-          "energy_pre_vt_boost": "Předehřev hodinu před vysokým tarifem (+°C)",
-          "energy_vt_defer_boiler": "Snížit cíl bojleru na úsporné minimum během VT",
-          "energy_vt_boiler_off": "Vypnout ohřev bojleru během vysokého tarifu (VT)",
-          "energy_vt_boiler_min_temp": "Pojistka bojleru ve VT — minimální teplota pro zapnutí",
-          "energy_vt_heating_pause": "Pozastavit vytápění domu během vysokého tarifu (VT)",
-          "energy_vt_pause_min_outdoor_temp": "Pojistka pauzy topení — minimální venkovní teplota",
-          "energy_vt_pause_max_room_drop": "Pojistka pauzy topení — max. pokles v místnosti",
-          "energy_vt_battery_bypass_soc": "Bateriový bypass VT — nad tuto hodnotu SoC neomezovat (0 = vypnuto)"
-        },
-        "data_description": {
-          "energy_grid_power_entity": "Doporučeno (nejpřesněji pozná reálný přetok). Výchozí znaménko je záporné = přetok do sítě (GoodWe/SEMS, Solax, Fronius).",
-          "energy_pv_power_entity": "Záložní vstup, pokud nemáte senzor sítě, nebo zdroj pro dřívější start při nabíjení baterie.",
-          "energy_pv_use_production": "U hybridních střídačů (GoodWe apod.) drží síť během nabíjení baterie 0 W. Po dosažení min. SoC spustí solární ohřev už podle výkonu FVE.",
-          "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici.",
-          "energy_defer_enabled": "Využívá entitu počasí z nastavení Adaptivního ekvitermu. Pokud má být další den slunečno, večer sníží cíl bojleru na úsporné minimum.",
-          "energy_defer_fallback_hour": "Pokud do této hodiny nezačne FVE dodávat přebytky, bojler se automaticky vrátí na běžnou teplotu.",
-          "energy_night_dhw_mode": "V noci sníží cíl bojleru na úsporné minimum a ráno včas dohřeje. V režimu Samoučení čte posledních 14 dnů teploty bojleru (zvlášť Po–Pá a So–Ne), v Manuálním režimu používá přesně hodiny níže.",
-          "energy_night_dhw_start_hour": "Použije se jen při volbě Manuální režim (večerní hodina snížení na úsporné minimum).",
-          "energy_night_dhw_end_hour": "Použije se jen při volbě Manuální režim (ranní hodina návratu na běžnou teplotu bojleru).",
-          "energy_midday_boiler_enabled": "V nejteplejších poledních hodinách (NT) dočasně navýší cíl bojleru o pár stupňů, aby se dohřál s nejlepším COP místo v nočním mrazu.",
-          "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT níže.",
-          "energy_hdo_vt_schedule": "Čárkou oddělené intervaly vysokého tarifu (např. 7-8,12-13,17-18,20-21). Ponechte prázdné pro vypnutí HDO.",
-          "energy_vt_boiler_off": "Během VT úplně vypne ohřev TUV a po skončení VT jej automaticky vrátí zpět (pokud teplota neklesne pod pojistku).",
-          "energy_vt_heating_pause": "Během VT (typicky 1 h) vypne vytápění a po VT ho automaticky zapne. Doporučeno v kombinaci s předehřevem před VT.",
-          "energy_vt_battery_bypass_soc": "Pokud je baterie FVE nabitá alespoň na tuto úroveň, čerpadlo se ve VT neomezuje (spotřebu kryje baterie)."
+        "sections": {
+          "pv_sensors": {
+            "name": "FVE, baterie a solární přebytky",
+            "description": "Výběr senzorů výkonu sítě/FVE/baterie a pravidla pro nahřívání ze solárních přebytků.",
+            "data": {
+              "energy_grid_power_entity": "Senzor výkonu sítě / přetoku (volitelné)",
+              "energy_grid_export_positive": "Přetok do sítě je kladná hodnota (+W = dodávka do sítě)",
+              "energy_pv_power_entity": "Senzor výroby FVE (volitelné)",
+              "energy_pv_use_production": "Spustit solární ohřev už při výrobě FVE (před dobitím baterie)",
+              "energy_battery_soc_entity": "Stav nabití baterie FVE SoC (volitelné)",
+              "energy_surplus_start_w": "Prahový přebytek pro start solárního ohřevu",
+              "energy_surplus_stop_w": "Hystereze pro ukončení solárního ohřevu",
+              "energy_min_battery_soc": "Minimální nabití baterie pro solární ohřev",
+              "energy_solar_boiler_temp": "Cílová teplota bojleru při přebytcích FVE",
+              "energy_solar_heating_boost": "Navýšení topné vody při přebytcích FVE (+°C)"
+            },
+            "data_description": {
+              "energy_grid_power_entity": "Doporučeno (nejpřesněji pozná reálný přetok). Výchozí znaménko je záporné = přetok do sítě (GoodWe/SEMS, Solax, Fronius).",
+              "energy_pv_power_entity": "Záložní vstup, pokud nemáte senzor sítě, nebo zdroj pro dřívější start při nabíjení baterie.",
+              "energy_pv_use_production": "U hybridních střídačů (GoodWe apod.) drží síť během nabíjení baterie 0 W. Po dosažení min. SoC spustí solární ohřev už podle výkonu FVE.",
+              "energy_battery_soc_entity": "Solární ohřev se spustí až po nabití baterie nad tuto hranici."
+            }
+          },
+          "dhw_solar_defer": {
+            "name": "Odklad bojleru před slunečným dnem",
+            "description": "Sníží večer cíl bojleru na úsporné minimum, pokud předpověď slibuje slunečný den (s dopolední pojistkou).",
+            "data": {
+              "energy_defer_enabled": "Večerní odklad ohřevu bojleru před slunečným dnem",
+              "energy_defer_start_hour": "Začátek večerního odkladu bojleru (hodina)",
+              "energy_defer_fallback_hour": "Dopolední pojistka — nejpozdější návrat na běžnou teplotu",
+              "energy_eco_boiler_temp": "Úsporné minimum bojleru (odklad / noc / VT)"
+            },
+            "data_description": {
+              "energy_defer_enabled": "Využívá entitu počasí z nastavení Adaptivního ekvitermu. Pokud má být další den slunečno, večer sníží cíl bojleru na úsporné minimum.",
+              "energy_defer_fallback_hour": "Pokud do této hodiny nezačne FVE dodávat přebytky, bojler se automaticky vrátí na běžnou teplotu."
+            }
+          },
+          "dhw_night_midday": {
+            "name": "Noční útlum a polední dohřev TUV",
+            "description": "Noční snížení teploty bojleru (samoučící nebo manuální) a preference poledního dohřevu s nejvyšším COP.",
+            "data": {
+              "energy_night_dhw_mode": "Noční útlum bojleru TUV",
+              "energy_night_dhw_start_hour": "Začátek nočního útlumu TUV (manuální režim)",
+              "energy_night_dhw_end_hour": "Konec nočního útlumu TUV (manuální režim)",
+              "energy_midday_boiler_enabled": "Preferovat polední dohřev bojleru (nejvyšší COP)",
+              "energy_midday_start_hour": "Polední dohřev bojleru — začátek (hodina)",
+              "energy_midday_end_hour": "Polední dohřev bojleru — konec (hodina)",
+              "energy_midday_boiler_boost": "Polední navýšení cíle bojleru (+°C)"
+            },
+            "data_description": {
+              "energy_night_dhw_mode": "V noci sníží cíl bojleru na úsporné minimum a ráno včas dohřeje. V režimu Samoučení čte posledních 14 dnů teploty bojleru (zvlášť Po–Pá a So–Ne), v Manuálním režimu používá přesně hodiny níže.",
+              "energy_night_dhw_start_hour": "Použije se jen při volbě Manuální režim (večerní hodina snížení na úsporné minimum).",
+              "energy_night_dhw_end_hour": "Použije se jen při volbě Manuální režim (ranní hodina návratu na běžnou teplotu bojleru).",
+              "energy_midday_boiler_enabled": "V nejteplejších poledních hodinách (NT) dočasně navýší cíl bojleru o pár stupňů, aby se dohřál s nejlepším COP místo v nočním mrazu."
+            }
+          },
+          "hdo_schedule": {
+            "name": "HDO — tarify, útlum a předehřev",
+            "description": "Detekce nízkého/vysokého tarifu, útlum nebo předehřev topné vody a bateriový bypass ve VT.",
+            "data": {
+              "energy_hdo_entity": "Binary senzor HDO v HA (ZAP = nízký tarif NT, volitelné)",
+              "energy_hdo_vt_schedule": "Hodiny vysokého tarifu (VT) — např. 07:00-08:00,12:00-13:00,17:00-18:00,20:00-21:00",
+              "energy_vt_heating_offset": "Útlum topné vody ve vysokém tarifu (−°C)",
+              "energy_pre_vt_boost": "Předehřev hodinu před vysokým tarifem (+°C)",
+              "energy_vt_defer_boiler": "Snížit cíl bojleru na úsporné minimum během VT",
+              "energy_vt_battery_bypass_soc": "Bateriový bypass VT — nad tuto hodnotu SoC neomezovat (0 = vypnuto)"
+            },
+            "data_description": {
+              "energy_hdo_entity": "Pokud je zadán, má přednost před ručním rozvrhem VT níže.",
+              "energy_hdo_vt_schedule": "Čárkou oddělené intervaly vysokého tarifu (např. 7-8,12-13,17-18,20-21). Ponechte prázdné pro vypnutí HDO.",
+              "energy_vt_battery_bypass_soc": "Pokud je baterie FVE nabitá alespoň na tuto úroveň, čerpadlo se ve VT neomezuje (spotřebu kryje baterie)."
+            }
+          },
+          "hdo_vt_pause": {
+            "name": "HDO — pauza bojleru a topení ve VT",
+            "description": "Úplné vypnutí bojleru nebo dočasná pauza vytápění během vysokého tarifu s bezpečnostními pojistkami.",
+            "data": {
+              "energy_vt_boiler_off": "Vypnout ohřev bojleru během vysokého tarifu (VT)",
+              "energy_vt_boiler_min_temp": "Pojistka bojleru ve VT — minimální teplota pro zapnutí",
+              "energy_vt_heating_pause": "Pozastavit vytápění domu během vysokého tarifu (VT)",
+              "energy_vt_pause_min_outdoor_temp": "Pojistka pauzy topení — minimální venkovní teplota",
+              "energy_vt_pause_max_room_drop": "Pojistka pauzy topení — max. pokles v místnosti"
+            },
+            "data_description": {
+              "energy_vt_boiler_off": "Během VT úplně vypne ohřev TUV a po skončení VT jej automaticky vrátí zpět (pokud teplota neklesne pod pojistku).",
+              "energy_vt_heating_pause": "Během VT (typicky 1 h) vypne vytápění a po VT ho automaticky zapne. Doporučeno v kombinaci s předehřevem před VT."
+            }
+          }
         }
       },
       "cloud": {
@@ -452,7 +504,7 @@
       "invalid_auth": "Neplatné jméno nebo heslo.",
       "cannot_connect": "Nepodařilo se připojit k tngsmart.cz.",
       "invalid_ip": "Zadejte platnou IP adresu (ne doménové jméno).",
-      "min_ge_max": "Minimální teplota vody musí být nižší než maximální.",
+      "min_ge_max": "Minimální hodnota musí být nižší než maximální.",
       "invalid_time_windows": "Neplatný formát časových oken (použijte např. 07:00-08:00,12:00-13:00)."
     }
   },
