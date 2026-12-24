@@ -827,7 +827,9 @@ def main() -> None:
     check("0x1D primary=True house=False valve=True", (t_boil_only.primary_pump_active, t_boil_only.house_pump_active, t_boil_only.three_way_valve_boiler), (True, False, True))
     check("0x1F primary=True house=True valve=True", (t_boil_house.primary_pump_active, t_boil_house.house_pump_active, t_boil_house.three_way_valve_boiler), (True, True, True))
     check("defrost detected at 82Hz op4<op1", t_defrost_peak.defrost_active, True)
-    check("defrost detected at tail 14Hz op4<op1", t_defrost_end.defrost_active, True)
+    check("no defrost at low tail/startup 14Hz op4<op1", t_defrost_end.defrost_active, False)
+    check("no defrost at cold startup 26Hz +4C", _tel(0x0B, 13, 35.0, 28.0, 4.0).defrost_active, False)
+    check("no defrost at 60Hz +7C", _tel(0x0B, 30, 35.0, 28.0, 7.0).defrost_active, False)
     check("no defrost during normal heating", t_post_defrost.defrost_active, False)
     check("no defrost when compressor idle", t_idle.defrost_active, False)
 
@@ -1953,6 +1955,185 @@ def main() -> None:
         "EnergyState v0.16.0 round-trip preserves legionella & seasonal",
         (en16_rt.last_legionella_ts is not None, en16_rt.seasonal.summer_standby_active, len(en16_rt.seasonal.samples)),
         (True, True, 2),
+    )
+
+    # 13. v0.16.1 bugfixes (defrost false positives, Anti-Legionella safety, Czech anomaly details)
+    print("\nv0.16.1 bugfixes:")
+
+    # 13a. record_defrost_sample rejects 60s startup spike, accepts 240s; from_dict purges legacy 60s
+    ad_def_fix = adaptive.AdaptiveState(enabled=True, baseline_curve=dict(base_curve))
+    adaptive.record_defrost_sample(ad_def_fix, 1000.0, True)
+    spike_rec = adaptive.record_defrost_sample(ad_def_fix, 1060.0, False)  # 60s < 150s
+    adaptive.record_defrost_sample(ad_def_fix, 2000.0, True)
+    real_rec = adaptive.record_defrost_sample(ad_def_fix, 2240.0, False)  # 240s >= 150s
+    check("record_defrost_sample rejects 60s and accepts 240s", (spike_rec, real_rec, len(ad_def_fix.defrost_events)), (False, True, 1))
+    purged_ad = adaptive.AdaptiveState.from_dict({
+        "enabled": True,
+        "defrost_events": [[1000.0, 60.2], [2000.0, 240.0], [3000.0, 61.0]],
+    })
+    check("AdaptiveState.from_dict purges legacy 60s defrost spikes", len(purged_ad.defrost_events), 1)
+
+    # 13b. Anti-Legionella aborts immediately on short_cycling (bypasses 10-min rate limit) & enters 24h cooldown
+    t_leg0 = 1000.0 + 15 * 86400.0
+    leg_sc_s = energy.EnergyState(
+        enabled=True,
+        baseline_boiler_temp=50,
+        last_legionella_ts=1000.0,
+        last_boiler_write_ts=t_leg0,
+    )
+    d_leg_start = energy.evaluate_energy(
+        leg_sc_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0,
+            now_local=datetime(2026, 12, 24, 12, 1),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=50.0,
+        ),
+    )
+    check("Anti-Legionella starts normally", (d_leg_start.mode, d_leg_start.legionella_active), ("legionella", True))
+    d_leg_sc_abort = energy.evaluate_energy(
+        leg_sc_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0 + 120.0,  # within 10-min rate limit
+            now_local=datetime(2026, 12, 24, 12, 3),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=60,
+            boiler_temperature=52.9,
+            short_cycling=True,
+        ),
+    )
+    check(
+        "Anti-Legionella aborts immediately on short_cycling",
+        (
+            d_leg_sc_abort.legionella_active,
+            d_leg_sc_abort.legionella_abort_reason,
+            d_leg_sc_abort.target_boiler_temp,
+            d_leg_sc_abort.should_write_boiler,
+        ),
+        (False, "short_cycling", 52, True),
+    )
+    # Cooldown prevents immediate restart within 24 h
+    d_leg_cd = energy.evaluate_energy(
+        leg_sc_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0 + 3600.0,
+            now_local=datetime(2026, 12, 24, 13, 1),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=50.0,
+            short_cycling=False,
+        ),
+    )
+    check("Anti-Legionella respects 24h cooldown after abort", d_leg_cd.legionella_active, False)
+
+    # 13c. Anti-Legionella aborts on temp_stalled (25 min stuck at 52.9 C)
+    leg_stall_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50, last_legionella_ts=1000.0)
+    energy.evaluate_energy(
+        leg_stall_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0,
+            now_local=datetime(2026, 12, 24, 12, 1),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=52.9,
+        ),
+    )
+    d_leg_stall = energy.evaluate_energy(
+        leg_stall_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0 + 1600.0,
+            now_local=datetime(2026, 12, 24, 12, 28),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=60,
+            boiler_temperature=53.1,  # +0.2 C < 0.5 C required rise
+        ),
+    )
+    check(
+        "Anti-Legionella aborts on temp_stalled",
+        (d_leg_stall.legionella_active, d_leg_stall.legionella_abort_reason),
+        (False, "temp_stalled"),
+    )
+
+    # 13d. Anti-Legionella aborts on 90-min hard timeout
+    leg_to_s = energy.EnergyState(enabled=True, baseline_boiler_temp=50, last_legionella_ts=1000.0)
+    energy.evaluate_energy(
+        leg_to_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0,
+            now_local=datetime(2026, 12, 24, 12, 1),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=50,
+            boiler_temperature=42.0,
+        ),
+    )
+    d_leg_to = energy.evaluate_energy(
+        leg_to_s,
+        en_cfg_leg,
+        energy.EnergyInputs(
+            now_ts=t_leg0 + 5400.0,
+            now_local=datetime(2026, 12, 24, 13, 31),
+            vacation_active=False,
+            boiler_on=True,
+            current_boiler_temp=60,
+            boiler_temperature=48.0,
+        ),
+    )
+    check(
+        "Anti-Legionella aborts on 90-min timeout",
+        (d_leg_to.legionella_active, d_leg_to.legionella_abort_reason),
+        (False, "timeout"),
+    )
+
+    # 13e. EnergyState round-trip preserves legionella_started_ts, cooldown & abort_reason
+    leg_sc_s.legionella_started_ts = t_leg0
+    leg_rt2 = energy.EnergyState.from_dict(leg_sc_s.to_dict())
+    check(
+        "EnergyState v0.16.1 round-trip preserves legionella abort metadata",
+        (leg_rt2.legionella_started_ts, leg_rt2.legionella_cooldown_until_ts is not None, leg_rt2.legionella_abort_reason),
+        (t_leg0, True, "short_cycling"),
+    )
+
+    # 13f. Anomaly details & Czech notification formatting
+    an_sc = adaptive.evaluate_anomalies(
+        now_ts=2000.0,
+        last_data_ts=1990.0,
+        is_local_mode=True,
+        short_cycling=True,
+        compressor_hz=0,
+        compressor_running_min=None,
+        defrost_active=False,
+        delta_t=None,
+        heating_on=True,
+        vacation_active=False,
+        room_temp=21.5,
+        target_room_temp=21.5,
+        starts_last_1h=3,
+        starts_24h=23,
+        avg_cycle_minutes=13.4,
+    )
+    check(
+        "evaluate_anomalies populates short_cycling details",
+        an_sc["details"],
+        {"starts_last_1h": 3, "starts_24h": 23, "avg_cycle_minutes": 13.4},
+    )
+    msg_cz = adaptive.format_anomaly_message(an_sc["anomalies"], an_sc["details"])
+    check(
+        "format_anomaly_message produces clean Czech text",
+        ("Časté cyklování kompresoru" in msg_cz and "3 starty za 1 h" in msg_cz and "13.4 min" in msg_cz and "{}" not in msg_cz and "short_cycling" not in msg_cz),
+        True,
     )
 
     print()

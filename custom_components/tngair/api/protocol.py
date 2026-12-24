@@ -232,10 +232,12 @@ class LocalTelemetry:
 
         The outdoor inverter PCB runs defrost autonomously without flipping a
         dedicated indoor status bit; during reverse cycle the compressor runs
-        while hot-gas/condenser temp (op_temp_4) drops below outlet water
-        (op_temp_1) — impossible during normal heating where op_temp_4 > op_temp_1.
+        at high speed while hot-gas/condenser temp (op_temp_4) drops below
+        outlet water (op_temp_1). Requiring >= 45 Hz and outdoor <= 6.0 °C
+        excludes cold compressor startup ramps where op_temp_4 briefly lags
+        behind op_temp_1.
         """
-        if self.compressor_freq <= 0 or self.air_temperature > 8.0:
+        if self.compressor_freq_hz < 45 or self.air_temperature > 6.0:
             return False
         if self.op_temp_4 < self.op_temp_1:
             return True

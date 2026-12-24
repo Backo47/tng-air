@@ -1528,7 +1528,7 @@ class TngAirOptionsFlow(OptionsFlow):
                                 ),
                             ): NumberSelector(
                                 NumberSelectorConfig(
-                                    min=58,
+                                    min=53,
                                     max=60,
                                     step=1,
                                     unit_of_measurement="°C",

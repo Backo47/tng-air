@@ -502,6 +502,7 @@
             },
             "data_description": {
               "energy_legionella_enabled": "Jednou za interval vyžene bojler na cílovou teplotu při FVE přebytku nebo v nejteplejší polední NT hodině.",
+              "energy_legionella_temp": "Teploty nad 55 °C obvykle vyžadují elektrickou patronu řízenou TČ; samotný kompresor většinou končí kolem 53–55 °C. Při zaseknutí teploty nebo cyklování se cyklus automaticky přeruší.",
               "energy_seasonal_enabled": "Na jaře automaticky vypne vytápění domu (bojler běží dál) a na podzim jej opět zapne s hysterezí."
             }
           }

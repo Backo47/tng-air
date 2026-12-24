@@ -502,6 +502,7 @@
             },
             "data_description": {
               "energy_legionella_enabled": "Periodically boosts DHW boiler to target temperature during PV surplus or warmest midday NT hour.",
+              "energy_legionella_temp": "Temperatures above 55 °C usually require a pump-controlled electric heater; compressor-only units typically max out around 53–55 °C. The cycle aborts automatically if stalled or short-cycling.",
               "energy_seasonal_enabled": "Automatically turns house heating off in spring (DHW continues) and back on in autumn with hysteresis."
             }
           }

@@ -628,6 +628,7 @@ class TngAirEnergyStateSensor(TngAirEntity, SensorEntity):
                     "pv_forecast_net_kwh": decision.pv_forecast_net_kwh,
                     "legionella_active": decision.legionella_active,
                     "legionella_due": decision.legionella_due,
+                    "legionella_abort_reason": decision.legionella_abort_reason,
                     "days_since_legionella": decision.days_since_legionella,
                     "summer_standby_active": decision.summer_standby_active,
                     "outdoor_avg_24h": decision.outdoor_avg_24h,

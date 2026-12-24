@@ -28,6 +28,7 @@ from .adaptive import (
     compute_compressor_health_summary,
     evaluate_adaptive,
     evaluate_anomalies,
+    format_anomaly_message,
     normalize_curve,
     recommend_calibrated_curve,
     record_compressor_sample,
@@ -885,6 +886,9 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             vacation_active=self.get_vacation_state(hp_hash).active,
             room_temp=room_temp,
             target_room_temp=target_room,
+            starts_last_1h=health["starts_last_1h"],
+            starts_24h=health["starts_24h"],
+            avg_cycle_minutes=health["avg_cycle_minutes"],
         )
         self._anomalies[hp_hash] = result
 
@@ -912,15 +916,16 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
             notif_id = f"tngair_anomaly_{hp_hash[:8]}"
             try:
                 if cur_set:
-                    labels = ", ".join(sorted(cur_set))
                     self.hass.async_create_task(
                         self.hass.services.async_call(
                             "persistent_notification",
                             "create",
                             {
                                 "notification_id": notif_id,
-                                "title": f"TnG-Air ({snap.description}): anomálie provozu",
-                                "message": f"Zjištěny anomálie: {labels}. Detaily: {result['details']}",
+                                "title": f"TnG-Air ({snap.description.strip()}): anomálie provozu",
+                                "message": format_anomaly_message(
+                                    sorted(cur_set), result["details"]
+                                ),
                             },
                             blocking=False,
                         )
@@ -2989,6 +2994,11 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.manual_vt_heating_override = False
                 state.manual_boiler_temp_override_mode = None
                 state.manual_boiler_temp_override_until = None
+                state.legionella_active = False
+                state.legionella_started_ts = None
+                state.legionella_hot_since_ts = None
+                state.legionella_progress_temp = None
+                state.legionella_progress_ts = None
                 state.surplus_since_ts = None
                 state.deficit_since_ts = None
                 state.restore_pending = False
@@ -3163,6 +3173,12 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.solar_active,
                 state.paused_boiler_by_energy,
                 state.paused_heating_by_energy,
+                state.legionella_active,
+                state.legionella_abort_reason,
+            )
+            prev_leg_abort = state.legionella_abort_reason
+            ad_health = compute_compressor_health_summary(
+                self.get_adaptive_state(hp_hash).compressor_health, now_ts
             )
             vac_state = self.get_vacation_state(hp_hash)
             inputs = EnergyInputs(
@@ -3188,9 +3204,20 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 morning_sunny_ratio=morning_sunny_ratio,
                 pv_forecast_today_kwh=pv_fc_today,
                 pv_forecast_tomorrow_kwh=pv_fc_tomorrow,
+                short_cycling=bool(ad_health["short_cycling_detected"]),
             )
             decision = evaluate_energy(state, config, inputs)
             self._energy_decisions[hp_hash] = decision
+            if (
+                state.legionella_abort_reason is not None
+                and state.legionella_abort_reason != prev_leg_abort
+            ):
+                _LOGGER.warning(
+                    "Anti-Legionella aborted for %s (reason=%s); restoring boiler target to %s °C",
+                    hp_hash,
+                    state.legionella_abort_reason,
+                    decision.target_boiler_temp,
+                )
 
             write_overrides: dict[str, Any] = {}
             if decision.should_write_boiler and decision.target_boiler_temp is not None:
@@ -3242,6 +3269,8 @@ class TngAirCoordinator(DataUpdateCoordinator[TngAirData]):
                 state.solar_active,
                 state.paused_boiler_by_energy,
                 state.paused_heating_by_energy,
+                state.legionella_active,
+                state.legionella_abort_reason,
             )
             if wrote or cur_sig != prev_sig or dhw_profile_changed:
                 await self._async_save_energy_state()

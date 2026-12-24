@@ -76,6 +76,10 @@ DHW_HISTORY_RESCAN_S = 86400.0  # Refresh from HA recorder once every 24 hours.
 # Smart Anti-Legionella & automatic Summer/Winter seasonal switch (v0.16.0).
 LEGIONELLA_HOLD_S = 600.0  # 10 min at >= target - 1 °C confirms disinfection.
 LEGIONELLA_OVERDUE_GRACE_DAYS = 3
+LEGIONELLA_MAX_DURATION_S = 5400.0  # 90 min hard timeout.
+LEGIONELLA_STALL_WINDOW_S = 1500.0  # 25 min without >=0.5 °C rise at >=50 °C.
+LEGIONELLA_STALL_MIN_RISE_C = 0.5
+LEGIONELLA_ABORT_COOLDOWN_S = 86400.0  # 24 h cooldown after abort.
 SEASONAL_SAMPLE_INTERVAL_S = 1800.0
 SEASONAL_WINDOW_S = 86400.0
 SEASONAL_MIN_SAMPLES = 12
@@ -239,7 +243,7 @@ class EnergyConfig:
 
     legionella_enabled: bool = False
     legionella_interval_days: int = 14
-    legionella_temp: int = 60
+    legionella_temp: int = 55
 
     seasonal_enabled: bool = False
     summer_off_temp: float = 16.0
@@ -272,6 +276,7 @@ class EnergyInputs:
     morning_sunny_ratio: float | None = None
     pv_forecast_today_kwh: float | None = None
     pv_forecast_tomorrow_kwh: float | None = None
+    short_cycling: bool = False
 
 
 @dataclass
@@ -316,6 +321,7 @@ class EnergyDecision:
     pv_forecast_net_kwh: float | None = None
     legionella_active: bool = False
     legionella_due: bool = False
+    legionella_abort_reason: str | None = None
     days_since_legionella: float | None = None
     summer_standby_active: bool = False
     outdoor_avg_24h: float | None = None
@@ -1123,10 +1129,15 @@ class EnergyState:
     cooling_profile: HouseCoolingProfile = field(default_factory=HouseCoolingProfile)
     last_legionella_ts: float | None = None
     legionella_active: bool = False
+    legionella_started_ts: float | None = None
+    legionella_cooldown_until_ts: float | None = None
+    legionella_abort_reason: str | None = None
     seasonal: SeasonalTracker = field(default_factory=SeasonalTracker)
     recent_boiler_samples: list[tuple[float, float]] = field(default_factory=list)
     # Runtime-only guard hysteresis, learning trackers & manual override state (not persisted).
     legionella_hot_since_ts: float | None = None
+    legionella_progress_temp: float | None = None
+    legionella_progress_ts: float | None = None
     dhw_heat_start_ts: float | None = None
     dhw_heat_start_temp: float | None = None
     dhw_heat_outdoor_temp: float | None = None
@@ -1158,6 +1169,9 @@ class EnergyState:
             "cooling_profile": self.cooling_profile.to_dict(),
             "last_legionella_ts": self.last_legionella_ts,
             "legionella_active": bool(self.legionella_active),
+            "legionella_started_ts": self.legionella_started_ts,
+            "legionella_cooldown_until_ts": self.legionella_cooldown_until_ts,
+            "legionella_abort_reason": self.legionella_abort_reason,
             "seasonal": self.seasonal.to_dict(),
         }
 
@@ -1200,6 +1214,21 @@ class EnergyState:
                 else None
             ),
             legionella_active=bool(data.get("legionella_active", False)),
+            legionella_started_ts=(
+                float(data["legionella_started_ts"])
+                if data.get("legionella_started_ts") is not None
+                else None
+            ),
+            legionella_cooldown_until_ts=(
+                float(data["legionella_cooldown_until_ts"])
+                if data.get("legionella_cooldown_until_ts") is not None
+                else None
+            ),
+            legionella_abort_reason=(
+                str(data["legionella_abort_reason"])
+                if data.get("legionella_abort_reason") is not None
+                else None
+            ),
             seasonal=SeasonalTracker.from_dict(data.get("seasonal")),
         )
 
@@ -1246,7 +1275,10 @@ def evaluate_energy(
         state.manual_boiler_temp_override_mode = None
         state.manual_boiler_temp_override_until = None
         state.legionella_active = False
+        state.legionella_started_ts = None
         state.legionella_hot_since_ts = None
+        state.legionella_progress_temp = None
+        state.legionella_progress_ts = None
 
         # Restore any switches paused during VT unless Vacation itself turns boiler off.
         vac_boiler_on: bool | None = None
@@ -1654,23 +1686,31 @@ def evaluate_energy(
 
     # --- 4b. Smart Anti-Legionella disinfection cycle ---------------------
     legionella_due = False
+    legionella_just_aborted = False
     days_since_legionella: float | None = None
     if config.legionella_enabled:
         leg_target = min(MAX_BOILER_TEMP_C, int(config.legionella_temp))
+        completed = False
         if inputs.boiler_temperature is not None:
             if inputs.boiler_temperature >= float(leg_target):
-                state.last_legionella_ts = inputs.now_ts
-                state.legionella_active = False
-                state.legionella_hot_since_ts = None
+                completed = True
             elif inputs.boiler_temperature >= float(leg_target) - 1.0:
                 if state.legionella_hot_since_ts is None:
                     state.legionella_hot_since_ts = inputs.now_ts
                 elif (inputs.now_ts - state.legionella_hot_since_ts) >= LEGIONELLA_HOLD_S:
-                    state.last_legionella_ts = inputs.now_ts
-                    state.legionella_active = False
-                    state.legionella_hot_since_ts = None
+                    completed = True
             else:
                 state.legionella_hot_since_ts = None
+
+        if completed:
+            state.last_legionella_ts = inputs.now_ts
+            state.legionella_active = False
+            state.legionella_started_ts = None
+            state.legionella_hot_since_ts = None
+            state.legionella_progress_temp = None
+            state.legionella_progress_ts = None
+            state.legionella_abort_reason = None
+            state.legionella_cooldown_until_ts = None
 
         if state.last_legionella_ts is not None:
             days_since_legionella = round(
@@ -1687,8 +1727,15 @@ def evaluate_energy(
             >= float(config.legionella_interval_days + LEGIONELLA_OVERDUE_GRACE_DAYS)
             * 86400.0
         )
+        in_legionella_cooldown = (
+            state.legionella_cooldown_until_ts is not None
+            and inputs.now_ts < state.legionella_cooldown_until_ts
+        )
         if (
-            legionella_due
+            not state.legionella_active
+            and legionella_due
+            and not in_legionella_cooldown
+            and not inputs.short_cycling
             and not is_high_tariff
             and inputs.boiler_on
             and (
@@ -1698,6 +1745,55 @@ def evaluate_energy(
             )
         ):
             state.legionella_active = True
+            state.legionella_started_ts = inputs.now_ts
+            state.legionella_abort_reason = None
+            state.legionella_progress_temp = (
+                float(inputs.boiler_temperature)
+                if inputs.boiler_temperature is not None
+                else None
+            )
+            state.legionella_progress_ts = inputs.now_ts
+
+        if state.legionella_active:
+            if state.legionella_started_ts is None:
+                state.legionella_started_ts = inputs.now_ts
+            if inputs.boiler_temperature is not None:
+                if (
+                    state.legionella_progress_temp is None
+                    or inputs.boiler_temperature
+                    >= state.legionella_progress_temp + LEGIONELLA_STALL_MIN_RISE_C
+                ):
+                    state.legionella_progress_temp = float(inputs.boiler_temperature)
+                    state.legionella_progress_ts = inputs.now_ts
+
+            abort_reason: str | None = None
+            if inputs.short_cycling:
+                abort_reason = "short_cycling"
+            elif (
+                inputs.now_ts - state.legionella_started_ts
+            ) >= LEGIONELLA_MAX_DURATION_S:
+                abort_reason = "timeout"
+            elif (
+                not is_high_tariff
+                and inputs.boiler_temperature is not None
+                and inputs.boiler_temperature >= 50.0
+                and state.legionella_progress_ts is not None
+                and (inputs.now_ts - state.legionella_progress_ts)
+                >= LEGIONELLA_STALL_WINDOW_S
+            ):
+                abort_reason = "temp_stalled"
+
+            if abort_reason is not None:
+                state.legionella_active = False
+                state.legionella_started_ts = None
+                state.legionella_hot_since_ts = None
+                state.legionella_progress_temp = None
+                state.legionella_progress_ts = None
+                state.legionella_cooldown_until_ts = (
+                    inputs.now_ts + LEGIONELLA_ABORT_COOLDOWN_S
+                )
+                state.legionella_abort_reason = abort_reason
+                legionella_just_aborted = True
 
         if state.legionella_active and (
             not is_high_tariff or state.solar_active or battery_vt_bypass
@@ -1707,7 +1803,12 @@ def evaluate_energy(
                 mode = "legionella"
     else:
         state.legionella_active = False
+        state.legionella_started_ts = None
         state.legionella_hot_since_ts = None
+        state.legionella_progress_temp = None
+        state.legionella_progress_ts = None
+        state.legionella_abort_reason = None
+        state.legionella_cooldown_until_ts = None
 
     # --- 5. High-tariff switch pausing (boiler_on / heating_on) + safety ---
     target_boiler_on: bool | None = None
@@ -1905,7 +2006,7 @@ def evaluate_energy(
             or (inputs.now_ts - state.last_boiler_write_ts)
             >= BOILER_WRITE_MIN_INTERVAL_S
         )
-        should_write_boiler = rate_ok
+        should_write_boiler = rate_ok or legionella_just_aborted
 
     return EnergyDecision(
         mode=mode,
@@ -1948,6 +2049,7 @@ def evaluate_energy(
         pv_forecast_net_kwh=net_pv_kwh,
         legionella_active=state.legionella_active,
         legionella_due=legionella_due,
+        legionella_abort_reason=state.legionella_abort_reason,
         days_since_legionella=days_since_legionella,
         summer_standby_active=state.seasonal.summer_standby_active,
         outdoor_avg_24h=outdoor_avg_24h,

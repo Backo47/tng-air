@@ -77,7 +77,7 @@ BUCKET_MAX_C = 15
 # Real defrost compensation, compressor health & curve auto-calibration (v0.15.0).
 DEFROST_WINDOW_3H_S = 10800.0
 DEFROST_WINDOW_24H_S = 86400.0
-DEFROST_MIN_DURATION_S = 60.0
+DEFROST_MIN_DURATION_S = 150.0
 DEFROST_MAX_DURATION_S = 3600.0
 SHORT_CYCLE_MAX_STARTS_1H = 3
 SHORT_CYCLE_MIN_AVG_MIN = 15.0
@@ -519,6 +519,9 @@ def evaluate_anomalies(
     vacation_active: bool,
     room_temp: float | None,
     target_room_temp: float | None,
+    starts_last_1h: int | None = None,
+    starts_24h: int | None = None,
+    avg_cycle_minutes: float | None = None,
 ) -> dict[str, Any]:
     """Detect operational anomalies from live telemetry without external sensors."""
     anomalies: list[str] = []
@@ -531,6 +534,12 @@ def evaluate_anomalies(
 
     if short_cycling:
         anomalies.append("short_cycling")
+        if starts_last_1h is not None:
+            details["starts_last_1h"] = int(starts_last_1h)
+        if starts_24h is not None:
+            details["starts_24h"] = int(starts_24h)
+        if avg_cycle_minutes is not None:
+            details["avg_cycle_minutes"] = round(float(avg_cycle_minutes), 1)
 
     if (
         compressor_hz is not None
@@ -560,6 +569,54 @@ def evaluate_anomalies(
         "anomalies": anomalies,
         "details": details,
     }
+
+
+def format_anomaly_message(anomalies: list[str], details: dict[str, Any]) -> str:
+    """Format detected anomalies as human-readable Czech lines."""
+    lines: list[str] = []
+    for code in anomalies:
+        if code == "data_stale":
+            mins = details.get("data_stale_minutes")
+            if isinstance(mins, (int, float)):
+                lines.append(f"• Výpadek lokálních dat z čerpadla ({mins:.0f} min bez rámce)")
+            else:
+                lines.append("• Výpadek lokálních dat z čerpadla")
+        elif code == "short_cycling":
+            parts: list[str] = []
+            s1h = details.get("starts_last_1h")
+            if isinstance(s1h, int):
+                if s1h == 1:
+                    parts.append("1 start za 1 h")
+                elif 2 <= s1h <= 4:
+                    parts.append(f"{s1h} starty za 1 h")
+                else:
+                    parts.append(f"{s1h} startů za 1 h")
+            s24h = details.get("starts_24h")
+            if isinstance(s24h, int):
+                parts.append(f"{s24h}× za 24 h")
+            avg_m = details.get("avg_cycle_minutes")
+            if isinstance(avg_m, (int, float)):
+                parts.append(f"průměrný cyklus {avg_m:.1f} min")
+            suffix = f" ({', '.join(parts)})" if parts else ""
+            lines.append(f"• Časté cyklování kompresoru{suffix}")
+        elif code == "low_delta_t":
+            dt = details.get("delta_t")
+            hz = details.get("compressor_hz")
+            if isinstance(dt, (int, float)) and isinstance(hz, int):
+                lines.append(
+                    f"• Nízký teplotní spád ΔT při běhu kompresoru (ΔT {dt:.1f} °C při {hz} Hz)"
+                )
+            else:
+                lines.append("• Nízký teplotní spád ΔT při běhu kompresoru")
+        elif code == "room_temp_drop":
+            drop = details.get("room_drop_c")
+            if isinstance(drop, (int, float)):
+                lines.append(f"• Výrazný pokles teploty v místnosti (−{drop:.1f} °C pod cíl)")
+            else:
+                lines.append("• Výrazný pokles teploty v místnosti")
+        else:
+            lines.append(f"• {code}")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -674,6 +731,7 @@ class AdaptiveState:
                     and len(item) == 2
                     and isinstance(item[0], (int, float))
                     and isinstance(item[1], (int, float))
+                    and DEFROST_MIN_DURATION_S <= float(item[1]) <= DEFROST_MAX_DURATION_S
                 ):
                     defrost_events.append((float(item[0]), float(item[1])))
         return cls(
