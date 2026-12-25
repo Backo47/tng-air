@@ -79,8 +79,11 @@ DEFROST_WINDOW_3H_S = 10800.0
 DEFROST_WINDOW_24H_S = 86400.0
 DEFROST_MIN_DURATION_S = 150.0
 DEFROST_MAX_DURATION_S = 3600.0
-SHORT_CYCLE_MAX_STARTS_1H = 3
-SHORT_CYCLE_MIN_AVG_MIN = 15.0
+SHORT_CYCLE_MAX_STARTS_1H = 4
+SHORT_CYCLE_MAX_SHORT_1H = 3
+SHORT_CYCLE_SHORT_RUN_S = 480.0
+SHORT_CYCLE_MAX_STARTS_24H = 48
+SHORT_CYCLE_MIN_AVG_MIN = 10.0
 SHORT_CYCLE_MIN_DURATION_S = 30.0
 COMPRESSOR_HEALTH_MAX_CYCLES = 200
 CALIBRATION_MIN_BUCKETS = 3
@@ -357,10 +360,15 @@ def compute_compressor_health_summary(
         if starts_24h > 0
         else None
     )
-    short_cycling = starts_last_1h >= SHORT_CYCLE_MAX_STARTS_1H or (
-        starts_24h >= 24
-        and avg_cycle_min is not None
-        and avg_cycle_min < SHORT_CYCLE_MIN_AVG_MIN
+    short_runs_1h = sum(1 for _, dur in recent_1h if dur <= SHORT_CYCLE_SHORT_RUN_S)
+    short_cycling = (
+        starts_last_1h >= SHORT_CYCLE_MAX_STARTS_1H
+        or short_runs_1h >= SHORT_CYCLE_MAX_SHORT_1H
+        or (
+            starts_24h >= SHORT_CYCLE_MAX_STARTS_24H
+            and avg_cycle_min is not None
+            and avg_cycle_min < SHORT_CYCLE_MIN_AVG_MIN
+        )
     )
     return {
         "starts_24h": starts_24h,

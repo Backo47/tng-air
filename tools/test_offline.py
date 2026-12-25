@@ -2136,6 +2136,18 @@ def main() -> None:
         True,
     )
 
+    # 13g. v0.16.2 short-cycling threshold tuning for mild-weather buffer tank operation
+    ch_3x12 = adaptive.CompressorHealth(cycles=[(1000.0 + i * 900.0, 720.0) for i in range(3)])
+    check("3 x 12-min cycles in 1h not short-cycling", adaptive.compute_compressor_health_summary(ch_3x12, 3500.0)["short_cycling_detected"], False)
+    ch_45x118 = adaptive.CompressorHealth(cycles=[(1000.0 + i * 1800.0, 708.0) for i in range(45)])
+    check("45 x 11.8-min cycles in 24h not short-cycling", adaptive.compute_compressor_health_summary(ch_45x118, 82000.0)["short_cycling_detected"], False)
+    ch_3x3 = adaptive.CompressorHealth(cycles=[(1000.0 + i * 600.0, 180.0) for i in range(3)])
+    check("3 x 3-min short cycles in 1h triggers short-cycling", adaptive.compute_compressor_health_summary(ch_3x3, 3000.0)["short_cycling_detected"], True)
+    ch_4x12 = adaptive.CompressorHealth(cycles=[(1000.0 + i * 800.0, 720.0) for i in range(4)])
+    check("4 x 12-min cycles in 1h triggers short-cycling", adaptive.compute_compressor_health_summary(ch_4x12, 3600.0)["short_cycling_detected"], True)
+    ch_48x9 = adaptive.CompressorHealth(cycles=[(1000.0 + i * 1700.0, 540.0) for i in range(48)])
+    check("48 x 9-min cycles in 24h triggers short-cycling", adaptive.compute_compressor_health_summary(ch_48x9, 82000.0)["short_cycling_detected"], True)
+
     print()
     if failures:
         sys.exit(f"{failures} check(s) FAILED")
